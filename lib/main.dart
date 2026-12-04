@@ -1,62 +1,79 @@
 import 'package:flutter/material.dart';
 
 void main() {
-  runApp(
-    MaterialApp(
-      home: HomePage(),
-    ),
-  );
+  runApp(const DaftariApp());
 }
 
-class HomePage extends StatefulWidget {
+class DaftariApp extends StatelessWidget {
+  const DaftariApp({super.key});
   @override
-  State<HomePage> createState() => _HomePageState();
+  Widget build(BuildContext context) {
+    return MaterialApp(
+      debugShowCheckedModeBanner: false,
+      builder: (context, child) {
+        return Directionality(textDirection: TextDirection.rtl, child: child!);
+      },
+      home: const HomePage(),
+    );
+  }
 }
 
-class _HomePageState extends State<HomePage> {
-  String رسالة = "اضغط اي زر";
-
-  // دالة تتغير لما نضغط زر
-  void غير_الرسالة(String اسم_الزر) {
-    setState(() {
-      رسالة = "انضغط $اسم_الزر";
-    });
-  }
-
+class HomePage extends StatelessWidget {
+  const HomePage({super.key});
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      backgroundColor: Color(0xFFF1F4F8),
-      appBar: AppBar(
-        title: Text('دفتري'),
-        backgroundColor: Color(0xFFF1F4F8),
-      ),
+      appBar: AppBar(title: const Text('دفتري ERP'), backgroundColor: const Color(0xFF0B3B6E), foregroundColor: Colors.white),
       body: Center(
-        child: Column(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            Text(رسالة, style: TextStyle(fontSize: 20)),
-            SizedBox(height: 20),
-            زرنا(اسم: "زر 1", عند_الضغط: () => غير_الرسالة("زر 1")),
-            زرنا(اسم: "زر 2", عند_الضغط: () => غير_الرسالة("زر 2")),
-            زرنا(اسم: "زر 3", عند_الضغط: () => غير_الرسالة("زر 3")),
-            زرنا(اسم: "زر 4", عند_الضغط: () => غير_الرسالة("زر 4")),
-            زرنا(اسم: "زر 5", عند_الضغط: () => غير_الرسالة("زر 5")),
-          ],
+        child: ElevatedButton(
+          onPressed: () {
+            Navigator.push(context, MaterialPageRoute(builder: (context) => const SalesPage()));
+          },
+          style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF0B6FE0), foregroundColor: Colors.white, padding: const EdgeInsets.symmetric(horizontal: 40, vertical: 20)),
+          child: const Text('المبيعات', style: TextStyle(fontSize: 22, fontWeight: FontWeight.bold)),
         ),
       ),
     );
   }
 }
 
-// كلاس الزرارت
-class زرنا extends StatelessWidget {
-  final String اسم;
-  final VoidCallback عند_الضغط;
+// ===== صفحة المبيعات - فيها الخانات =====
+class SalesPage extends StatefulWidget {
+  const SalesPage({super.key});
+  @override
+  State<SalesPage> createState() => _SalesPageState();
+}
 
-  زرنا({required this.اسم, required this.عند_الضغط});
+class _SalesPageState extends State<SalesPage> {
+  // الخانات
+  final customerController = TextEditingController();
+  final itemController = TextEditingController();
+  final qtyController = TextEditingController();
+  final priceController = TextEditingController();
+
+  double total = 0; // الإجمالي
+  List<String> salesList = []; // قائمة المبيعات المحفوظة
+
+  // دالة تحسب الإجمالي
+  void calcTotal() {
+    double qty = double.tryParse(qtyController.text) ?? 0;
+    double price = double.tryParse(priceController.text) ?? 0;
+    setState(() {
+      total = qty * price;
+    });
+  }
 
   @override
   Widget build(BuildContext context) {
-    return Padding(
-      padding: EdgeInsets.all(
+    return Scaffold(
+      appBar: AppBar(title: const Text('المبيعات'), backgroundColor: const Color(0xFF0B6FE0), foregroundColor: Colors.white),
+      body: SingleChildScrollView(
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          children: [
+            // 1 - اسم العميل
+            _myField(customerController, 'اسم العميل', Icons.person, 'مثال: شركة النور'),
+            const SizedBox(height: 12),
+
+            // 2 - اسم الصنف
+            _myField(itemController, 'اسم الصنف', Icons.inventory, 'مثال: سكر - رز - ز
