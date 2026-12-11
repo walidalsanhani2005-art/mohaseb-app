@@ -25,6 +25,12 @@ jobs:
           channel: 'stable'
           flutter-version: '3.24.0'
 
+      - name: Delete old Android folder
+        run: rm -rf android
+
+      - name: Create new Android files
+        run: flutter create . --platforms=android --project-name mohaseb_app --org com.walid.mohaseb
+
       - name: Get packages
         run: flutter pub get
 
