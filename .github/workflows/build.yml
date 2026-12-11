@@ -25,14 +25,6 @@ jobs:
           channel: 'stable'
           flutter-version: '3.24.0'
 
-      - name: Fix package name
-        run: |
-          sed -i 's/mohaseb-app/mohaseb_app/g' pubspec.yaml
-          cat pubspec.yaml | head -n 3
-
-      - name: Create missing Android files
-        run: flutter create . --platforms=android --project-name mohaseb_app
-
       - name: Get packages
         run: flutter pub get
 
@@ -42,5 +34,5 @@ jobs:
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
-          name: mohaseb_app-apk
+          name: app-release
           path: build/app/outputs/flutter-apk/app-release.apk
