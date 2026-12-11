@@ -1,148 +1,146 @@
 import 'package:flutter/material.dart';
 
 void main() {
-  runApp(
-    MaterialApp(
-      home: HomePage(), // أول صفحة تفتح!
-    ),
-  );
+  runApp(const DaftariApp());
 }
 
-// ---------------- الصفحة الرئيسية ----------------
-class HomePage extends StatelessWidget {
+class DaftariApp extends StatelessWidget {
+  const DaftariApp({super.key});
+
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      appBar: AppBar(
-        title: Text('الرئيسية'),
-        backgroundColor: Colors.blue,
-      ),
-      body: Center(
-        child: ElevatedButton(
-          onPressed: () {
-            // لما تضغط! روح لصفحة المبيعات!
-            Navigator.push(
-              context,
-              MaterialPageRoute(
-                builder: (context) => SalesPage(),
-              ),
-            );
-          },
-          child: Text('المبيعات', style: TextStyle(fontSize: 20)),
+    return MaterialApp(
+      debugShowCheckedModeBanner: false,
+      title: 'دفتري ERP',
+      theme: ThemeData(
+        scaffoldBackgroundColor: const Color(0xFFF1F4F8),
+        colorScheme: ColorScheme.fromSeed(
+          seedColor: const Color(0xFF0B3B6E),
         ),
+        useMaterial3: true,
       ),
-    );
-  }
-}
-
-// ---------------- صفحة المبيعات ----------------
-class SalesPage extends StatefulWidget {
-  @override
-  _SalesPageState createState() => _SalesPageState();
-}
-
-class _SalesPageState extends State<SalesPage> {
-  // حقولك! صح!
-  final customerController = TextEditingController(); // اسم العميل!
-  final numberController = TextEditingController(); // الكمية / الرقم!
-  final itemController = TextEditingController(); // الصنف!
-  final searchController = TextEditingController(); // البحث!
-
-  List<Map<String, String>> allSales = [];
-  List<Map<String, String>> filteredSales = [];
-
-  @override
-  void initState() {
-    super.initState();
-    filteredSales = allSales;
-  }
-
-  void search(String text) {
-    setState(() {
-      filteredSales = allSales.where((sale) {
-        return sale['name']!.contains(text) ||
-               sale['item']!.contains(text);
-      }).toList();
-    });
-  }
-
-  void addSale() {
-    customerController.clear();
-    numberController.clear();
-    itemController.clear();
-    showDialog(
-      context: context,
-      builder: (context) {
-        return AlertDialog(
-          title: Text('اضافة بيع'),
-          content: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              TextField(controller: customerController, decoration: InputDecoration(hintText: 'اسم العميل')),
-              SizedBox(height: 10),
-              TextField(controller: itemController, decoration: InputDecoration(hintText: 'الصنف')),
-              SizedBox(height: 10),
-              TextField(controller: numberController, keyboardType: TextInputType.number, decoration: InputDecoration(hintText: 'الكمية')),
-            ],
-          ),
-          actions: [
-            ElevatedButton(
-              onPressed: () {
-                setState(() {
-                  allSales.add({
-                    'name': customerController.text,
-                    'item': itemController.text,
-                    'quantity': numberController.text,
-                  });
-                  filteredSales = allSales;
-                });
-                Navigator.pop(context);
-              },
-              child: Text('حفظ'),
-            ),
-          ],
+      builder: (context, child) {
+        return Directionality(
+          textDirection: TextDirection.rtl,
+          child: child!,
         );
       },
+      home: const HomePage(),
     );
   }
+}
+
+class HomePage extends StatefulWidget {
+  const HomePage({super.key});
+  @override
+  State<HomePage> createState() => _HomePageState();
+}
+
+class _HomePageState extends State<HomePage> {
+  int currentIndex = 0;
 
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(title: Text('المبيعات'), backgroundColor: Colors.blue),
-      body: Column(
-        children: [
-          Padding(
-            padding: EdgeInsets.all(10),
-            child: TextField(
-              controller: searchController,
-              onChanged: search,
-              decoration: InputDecoration(
-                hintText: 'ابحث بالاسم أو الصنف...',
-                prefixIcon: Icon(Icons.search),
-                border: OutlineInputBorder(borderRadius: BorderRadius.circular(20)),
+      body: SingleChildScrollView(
+        child: Column(
+          children: [
+            // ===== الهيدر الأزرق الداكن =====
+            Container(
+              padding: const EdgeInsets.fromLTRB(16, 50, 16, 20),
+              decoration: const BoxDecoration(
+                color: Color(0xFF0B3B6E),
+                borderRadius: BorderRadius.only(
+                  bottomLeft: Radius.circular(24),
+                  bottomRight: Radius.circular(24),
+                ),
+              ),
+              child: Row(
+                children: [
+                  const CircleAvatar(
+                    radius: 24,
+                    backgroundColor: Colors.white,
+                    child: Icon(
+                      Icons.person,
+                      color: Color(0xFF0B3B6E),
+                      size: 30,
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  Stack(
+                    children: [
+                      const Icon(
+                        Icons.notifications,
+                        color: Colors.white,
+                        size: 30,
+                      ),
+                      Positioned(
+                        right: 0,
+                        top: 0,
+                        child: Container(
+                          padding: const EdgeInsets.all(3),
+                          decoration: const BoxDecoration(
+                            color: Colors.red,
+                            shape: BoxShape.circle,
+                          ),
+                          child: const Text(
+                            '3',
+                            style: TextStyle(
+                              color: Colors.white,
+                              fontSize: 10,
+                              fontWeight: FontWeight.bold,
+                            ),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const Spacer(),
+                  const Text(
+                    'دفتري ERP',
+                    style: TextStyle(
+                      color: Colors.white,
+                      fontSize: 24,
+                      fontWeight: FontWeight.bold,
+                    ),
+                  ),
+                  const SizedBox(width: 6),
+                  Container(
+                    padding: const EdgeInsets.all(6),
+                    decoration: BoxDecoration(
+                      color: Colors.white.withOpacity(0.2),
+                      borderRadius: BorderRadius.circular(8),
+                    ),
+                    child: const Icon(
+                      Icons.check_box,
+                      color: Colors.white,
+                    ),
+                  ),
+                ],
               ),
             ),
-          ),
-          Expanded(
-            child: filteredSales.isEmpty
-                ? Center(child: Text('ما في ولا بيع! اضغط +'))
-                : ListView.builder(
-                    itemCount: filteredSales.length,
-                    itemBuilder: (context, index) {
-                      return ListTile(
-                        title: Text(filteredSales[index]['name']!),
-                        subtitle: Text('الصنف: ${filteredSales[index]['item']!} - الكمية: ${filteredSales[index]['quantity']!}'),
-                      );
-                    },
-                  ),
-          ),
-        ],
-      ),
-      floatingActionButton: FloatingActionButton(
-        onPressed: addSale,
-        child: Icon(Icons.add),
-      ),
-    );
-  }
-}
+
+            const SizedBox(height: 14),
+
+            // ===== البحث =====
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 16),
+              child: Container(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 14,
+                  vertical: 4,
+                ),
+                decoration: BoxDecoration(
+                  color: Colors.white,
+                  borderRadius: BorderRadius.circular(14),
+                  boxShadow: [
+                    BoxShadow(
+                      color: Colors.black.withOpacity(0.05),
+                      blurRadius: 10,
+                    ),
+                  ],
+                ),
+                child: const TextField(
+                  decoration: InputDecoration(
+                    border: InputBorder.none,
+                    hintText: 'ابحث عن عميل • منتج • مورد',
