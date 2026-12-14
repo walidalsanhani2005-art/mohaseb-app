@@ -122,10 +122,9 @@ class _HomePageState extends State<HomePage> {
 
             const SizedBox(height: 14),
 
-            // ===== البحث =====
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 16),
-              child: Container(
+            // ===== البحث =====Padding(
+  padding: const EdgeInsets.symmetric(horizontal: 16),
+  child: Container(
                 padding: const EdgeInsets.symmetric(
                   horizontal: 14,
                   vertical: 4,
