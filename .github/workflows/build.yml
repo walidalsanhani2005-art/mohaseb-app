@@ -31,11 +31,17 @@ jobs:
       - name: Create new Android files
         run: flutter create . --platforms=android --project-name mohaseb_app --org com.walid.mohaseb
 
+      - name: Show pubspec
+        run: cat pubspec.yaml
+
       - name: Get packages
         run: flutter pub get
 
-      - name: Build APK
-        run: flutter build apk --release
+      - name: Check code errors
+        run: flutter analyze
+
+      - name: Build APK with full log
+        run: flutter build apk --release -v
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
