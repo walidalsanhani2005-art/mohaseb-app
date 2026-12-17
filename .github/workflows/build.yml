@@ -19,6 +19,21 @@ jobs:
         with:
           channel: stable
 
+      - name: Backup your code
+        run: |
+          mkdir -p /tmp/backup
+          cp -r lib /tmp/backup/lib || true
+          cp pubspec.yaml /tmp/backup/pubspec.yaml || true
+
+      - name: Create missing Android files
+        run: flutter create . --platforms=android --org com.daftari.app --project-name daftari_erp
+
+      - name: Restore your code
+        run: |
+          rm -rf lib
+          cp -r /tmp/backup/lib lib
+          cp /tmp/backup/pubspec.yaml pubspec.yaml || true
+
       - name: Get packages
         run: flutter pub get
 
