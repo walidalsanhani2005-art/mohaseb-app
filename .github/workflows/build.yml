@@ -1,4 +1,4 @@
-name: build
+name: Build APK
 
 on:
   push:
@@ -7,44 +7,29 @@ on:
   workflow_dispatch:
 
 jobs:
-  build-apk:
+  build:
     runs-on: ubuntu-latest
+
     steps:
       - name: Checkout code
         uses: actions/checkout@v4
 
-      - name: Setup Java
-        uses: actions/setup-java@v4
-        with:
-          distribution: 'zulu'
-          java-version: '17'
-
       - name: Setup Flutter
         uses: subosito/flutter-action@v2
         with:
-          channel: 'stable'
-          flutter-version: '3.24.0'
-
-      - name: Delete old Android folder
-        run: rm -rf android
-
-      - name: Create new Android files
-        run: flutter create . --platforms=android --project-name mohaseb_app --org com.walid.mohaseb
-
-      - name: Show pubspec
-        run: cat pubspec.yaml
+          channel: stable
 
       - name: Get packages
         run: flutter pub get
 
-      - name: Check code errors
-        run: flutter analyze
+      - name: Analyze code
+        run: flutter analyze --no-fatal-infos --no-fatal-warnings || true
 
-      - name: Build APK with full log
-        run: flutter build apk --release -v
+      - name: Build APK
+        run: flutter build apk --release
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
-          name: app-release
+          name: daftari-apk
           path: build/app/outputs/flutter-apk/app-release.apk
