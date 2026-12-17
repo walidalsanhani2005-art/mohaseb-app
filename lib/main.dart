@@ -1,145 +1,58 @@
 import 'package:flutter/material.dart';
 
 void main() {
-  runApp(const DaftariApp());
+  runApp(MyApp());
 }
 
-class DaftariApp extends StatelessWidget {
-  const DaftariApp({super.key});
-
+class MyApp extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return MaterialApp(
       debugShowCheckedModeBanner: false,
-      title: 'دفتري ERP',
       theme: ThemeData(
-        scaffoldBackgroundColor: const Color(0xFFF1F4F8),
-        colorScheme: ColorScheme.fromSeed(
-          seedColor: const Color(0xFF0B3B6E),
-        ),
-        useMaterial3: true,
+        primarySwatch: Colors.blue,
+        fontFamily: 'Cairo',
       ),
-      builder: (context, child) {
-        return Directionality(
-          textDirection: TextDirection.rtl,
-          child: child!,
-        );
-      },
-      home: const HomePage(),
+      home: HomePage(),
     );
   }
 }
 
 class HomePage extends StatefulWidget {
-  const HomePage({super.key});
   @override
-  State<HomePage> createState() => _HomePageState();
+  _HomePageState createState() => _HomePageState();
 }
 
 class _HomePageState extends State<HomePage> {
-  int currentIndex = 0;
+  int _selectedIndex = 0;
+
+  // بيانات الأقسام
+  final List<Map<String, dynamic>> items = [
+    {'title': 'المبيعات', 'subtitle': 'إجمالي 142 فاتورة', 'icon': Icons.shopping_cart, 'color': Colors.blue},
+    {'title': 'المخازن', 'subtitle': '324 منتج', 'icon': Icons.inventory_2, 'color': Colors.green},
+    {'title': 'المشتريات', 'subtitle': '86 طلب', 'icon': Icons.shopping_bag, 'color': Colors.orange},
+    {'title': 'الصندوق', 'subtitle': 'الرصيد: 82,400', 'icon': Icons.account_balance_wallet, 'color': Colors.purple},
+    {'title': 'الحسابات', 'subtitle': '12 عميل نشط', 'icon': Icons.people, 'color': Colors.teal},
+    {'title': 'التقارير', 'subtitle': 'عرض الكل', 'icon': Icons.bar_chart, 'color': Colors.red},
+  ];
 
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      body: SingleChildScrollView(
-        child: Column(
+      backgroundColor: Color(0xFFF6F8FB),
+
+      // الشريط العلوي
+      appBar: AppBar(
+        backgroundColor: Colors.white,
+        elevation: 0,
+        title: Row(
           children: [
-            // ===== الهيدر الأزرق الداكن =====
-            Container(
-              padding: const EdgeInsets.fromLTRB(16, 50, 16, 20),
-              decoration: const BoxDecoration(
-                color: Color(0xFF0B3B6E),
-                borderRadius: BorderRadius.only(
-                  bottomLeft: Radius.circular(24),
-                  bottomRight: Radius.circular(24),
-                ),
-              ),
-              child: Row(
-                children: [
-                  const CircleAvatar(
-                    radius: 24,
-                    backgroundColor: Colors.white,
-                    child: Icon(
-                      Icons.person,
-                      color: Color(0xFF0B3B6E),
-                      size: 30,
-                    ),
-                  ),
-                  const SizedBox(width: 10),
-                  Stack(
-                    children: [
-                      const Icon(
-                        Icons.notifications,
-                        color: Colors.white,
-                        size: 30,
-                      ),
-                      Positioned(
-                        right: 0,
-                        top: 0,
-                        child: Container(
-                          padding: const EdgeInsets.all(3),
-                          decoration: const BoxDecoration(
-                            color: Colors.red,
-                            shape: BoxShape.circle,
-                          ),
-                          child: const Text(
-                            '3',
-                            style: TextStyle(
-                              color: Colors.white,
-                              fontSize: 10,
-                              fontWeight: FontWeight.bold,
-                            ),
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
-                  const Spacer(),
-                  const Text(
-                    'دفتري ERP',
-                    style: TextStyle(
-                      color: Colors.white,
-                      fontSize: 24,
-                      fontWeight: FontWeight.bold,
-                    ),
-                  ),
-                  const SizedBox(width: 6),
-                  Container(
-                    padding: const EdgeInsets.all(6),
-                    decoration: BoxDecoration(
-                      color: Colors.white.withOpacity(0.2),
-                      borderRadius: BorderRadius.circular(8),
-                    ),
-                    child: const Icon(
-                      Icons.check_box,
-                      color: Colors.white,
-                    ),
-                  ),
-                ],
-              ),
+            CircleAvatar(
+              backgroundColor: Colors.blue,
+              child: Icon(Icons.store, color: Colors.white),
             ),
-
-            const SizedBox(height: 14),
-
-            // ===== البحث =====Padding(
-  padding: const EdgeInsets.symmetric(horizontal: 16),
-  child: Container(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 14,
-                  vertical: 4,
-                ),
-                decoration: BoxDecoration(
-                  color: Colors.white,
-                  borderRadius: BorderRadius.circular(14),
-                  boxShadow: [
-                    BoxShadow(
-                      color: Colors.black.withOpacity(0.05),
-                      blurRadius: 10,
-                    ),
-                  ],
-                ),
-                child: const TextField(
-                  decoration: InputDecoration(
-                    border: InputBorder.none,
-                    hintText: 'ابحث عن عميل • منتج • مورد',
+            SizedBox(width: 10),
+            Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text('د
