@@ -6,35 +6,17 @@ void main() {
 
 class MyApp extends StatelessWidget {
   const MyApp({super.key});
-
   @override
   Widget build(BuildContext context) {
-    return MaterialApp(
+    return const MaterialApp(
       debugShowCheckedModeBanner: false,
-      theme: ThemeData(
-        primarySwatch: Colors.blue,
-      ),
-      home: const HomePage(),
+      home: HomePage(),
     );
   }
 }
 
-class HomePage extends StatefulWidget {
+class HomePage extends StatelessWidget {
   const HomePage({super.key});
-
-  @override
-  State<HomePage> createState() => _HomePageState();
-}
-
-class _HomePageState extends State<HomePage> {
-  final List<Map<String, dynamic>> items = [
-    {'title': 'المبيعات', 'subtitle': 'اجمالي 142 فاتورة', 'icon': Icons.shopping_cart, 'color': Colors.blue},
-    {'title': 'المخازن', 'subtitle': '324 منتج', 'icon': Icons.inventory_2, 'color': Colors.green},
-    {'title': 'المشتريات', 'subtitle': '86 طلب', 'icon': Icons.shopping_bag, 'color': Colors.orange},
-    {'title': 'الصندوق', 'subtitle': 'الرصيد: 82400', 'icon': Icons.account_balance_wallet, 'color': Colors.purple},
-    {'title': 'الحسابات', 'subtitle': '12 عميل نشط', 'icon': Icons.people, 'color': Colors.teal},
-    {'title': 'التقارير', 'subtitle': 'عرض الكل', 'icon': Icons.bar_chart, 'color': Colors.red},
-  ];
 
   @override
   Widget build(BuildContext context) {
@@ -43,7 +25,42 @@ class _HomePageState extends State<HomePage> {
       appBar: AppBar(
         backgroundColor: Colors.white,
         elevation: 0,
-        title: Row(
+        title: const Row(
           children: [
-            const CircleAvatar(
-              backgroundColor: Colors.blue
+            CircleAvatar(
+              backgroundColor: Colors.blue,
+              child: Icon(Icons.store, color: Colors.white),
+            ),
+            SizedBox(width: 10),
+            Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text('دفتري ERP', style: TextStyle(color: Colors.black, fontWeight: FontWeight.bold, fontSize: 18)),
+                Text('متجر النور للتجارة', style: TextStyle(color: Colors.grey, fontSize: 12)),
+              ],
+            ),
+          ],
+        ),
+        actions: [
+          IconButton(icon: const Icon(Icons.notifications_none, color: Colors.black), onPressed: null),
+          IconButton(icon: const Icon(Icons.settings, color: Colors.black), onPressed: null),
+        ],
+      ),
+      body: SingleChildScrollView(
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Container(
+              decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(12)),
+              child: const TextField(
+                decoration: InputDecoration(
+                  hintText: 'ابحث عن منتج، فاتورة، عميل...',
+                  prefixIcon: Icon(Icons.search, color: Colors.grey),
+                  border: InputBorder.none,
+                  contentPadding: EdgeInsets.all(14),
+                ),
+              ),
+            ),
+            const SizedBox(height: 16),
+            const Text('الاقسام الرئيسية', style:
