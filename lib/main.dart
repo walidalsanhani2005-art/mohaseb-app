@@ -1,260 +1,293 @@
 import 'package:flutter/material.dart';
 
 void main() {
-  runApp(const MyApp());
+  runApp(const DaftariApp());
 }
 
-class MyApp extends StatelessWidget {
-  const MyApp({super.key});
+class DaftariApp extends StatelessWidget {
+  const DaftariApp({super.key});
   @override
   Widget build(BuildContext context) {
-    return const MaterialApp(
+    return MaterialApp(
       debugShowCheckedModeBanner: false,
-      home: HomePage(),
+      home: const HomePage(),
+      builder: (context, child) {
+        return Directionality(
+          textDirection: TextDirection.rtl,
+          child: child!,
+        );
+      },
     );
   }
 }
 
-class HomePage extends StatelessWidget {
+class HomePage extends StatefulWidget {
   const HomePage({super.key});
+  @override
+  State<HomePage> createState() => _HomePageState();
+}
+
+class _HomePageState extends State<HomePage> {
+  int currentIndex = 0;
 
   @override
   Widget build(BuildContext context) {
-    return Directionality(
-      textDirection: TextDirection.rtl,
-      child: Scaffold(
-        backgroundColor: const Color(0xFFF1F4F8),
-        body: SingleChildScrollView(
-          child: Column(
-            children: [
-              // الهيدر الازرق
-              Container(
-                padding: const EdgeInsets.only(top: 45, left: 16, right: 16, bottom: 20),
-                decoration: const BoxDecoration(
-                  color: Color(0xFF1A4B7A),
-                  borderRadius: BorderRadius.only(bottomLeft: Radius.circular(30), bottomRight: Radius.circular(30)),
+    return Scaffold(
+      backgroundColor: const Color(0xFFF1F4F8),
+      body: SingleChildScrollView(
+        child: Column(
+          children: [
+            // الهيدر
+            Container(
+              padding: const EdgeInsets.fromLTRB(16, 50, 16, 20),
+              decoration: const BoxDecoration(
+                color: Color(0xFF0B3B6E),
+                borderRadius: BorderRadius.only(
+                  bottomLeft: Radius.circular(24),
+                  bottomRight: Radius.circular(24),
                 ),
-                child: Row(
+              ),
+              child: Row(
+                children: [
+                  const CircleAvatar(
+                    radius: 24,
+                    backgroundColor: Colors.white,
+                    child: Icon(Icons.person, color: Color(0xFF0B3B6E), size: 30),
+                  ),
+                  const SizedBox(width: 10),
+                  Stack(
+                    children: [
+                      const Icon(Icons.notifications, color: Colors.white, size: 30),
+                      Positioned(
+                        right: 0,
+                        top: 0,
+                        child: Container(
+                          padding: const EdgeInsets.all(3),
+                          decoration: const BoxDecoration(color: Colors.red, shape: BoxShape.circle),
+                          child: const Text('3', style: TextStyle(color: Colors.white, fontSize: 10, fontWeight: FontWeight.bold)),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const Spacer(),
+                  const Text('دفتري ERP', style: TextStyle(color: Colors.white, fontSize: 24, fontWeight: FontWeight.bold)),
+                  const SizedBox(width: 6),
+                  Container(
+                    padding: const EdgeInsets.all(6),
+                    decoration: BoxDecoration(color: Colors.white.withOpacity(0.2), borderRadius: BorderRadius.circular(8)),
+                    child: const Icon(Icons.check_box, color: Colors.white, size: 28),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 14),
+            // البحث
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 16),
+              child: Container(
+                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 4),
+                decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(14)),
+                child: const TextField(
+                  decoration: InputDecoration(
+                    border: InputBorder.none,
+                    hintText: 'ابحث عن عميل - منتج - مورد',
+                    hintStyle: TextStyle(color: Colors.grey),
+                    icon: Icon(Icons.search, color: Colors.grey),
+                  ),
+                ),
+              ),
+            ),
+            const SizedBox(height: 16),
+            // الصف الاول - 3 كروت
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 16),
+              child: Row(
+                children: [
+                  _bigButton('المشتريات', Icons.inventory_2, const Color(0xFFF59E0B)),
+                  const SizedBox(width: 12),
+                  _bigButton('المخازن', Icons.warehouse, const Color(0xFF7C3AED)),
+                  const SizedBox(width: 12),
+                  _bigButton('المبيعات', Icons.shopping_cart, const Color(0xFF0B6FE0)),
+                ],
+              ),
+            ),
+            const SizedBox(height: 12),
+            // الصف الثاني - كرتين
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 16),
+              child: Row(
+                children: [
+                  _bigButton('الصندوق', Icons.account_balance_wallet, const Color(0xFF16A34A)),
+                  const SizedBox(width: 12),
+                  _bigButton('الحسابات', Icons.calculate, const Color(0xFF0B3B6E)),
+                  const SizedBox(width: 12),
+                  const Expanded(child: SizedBox()),
+                ],
+              ),
+            ),
+            const SizedBox(height: 16),
+            // الازرار الصغيرة
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 16),
+              child: Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  _smallButton('قيد يومي', Icons.receipt_long, const Color(0xFF7C3AED)),
+                  _smallButton('فاتورة جديدة', Icons.add_circle, const Color(0xFF0B6FE0)),
+                  _smallButton('سند قبض', Icons.receipt, const Color(0xFF16A34A)),
+                  _smallButton('عرض سعر', Icons.description, const Color(0xFFF59E0B)),
+                  _smallButton('كشف حساب', Icons.account_balance, const Color(0xFF0B3B6E)),
+                ],
+              ),
+            ),
+            const SizedBox(height: 16),
+            // اجمالي المبيعات
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 16),
+              child: Container(
+                padding: const EdgeInsets.all(16),
+                decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(20)),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Container(
-                      padding: const EdgeInsets.all(8),
-                      decoration: BoxDecoration(color: Colors.white.withOpacity(0.2), borderRadius: BorderRadius.circular(10)),
-                      child: const Icon(Icons.check_box, color: Colors.white, size: 26),
-                    ),
-                    const SizedBox(width: 10),
-                    const Text('دفتري ERP', style: TextStyle(color: Colors.white, fontSize: 24, fontWeight: FontWeight.bold)),
-                    const Spacer(),
-                    Stack(
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
                       children: [
-                        const Icon(Icons.notifications, color: Colors.white, size: 32),
-                        Positioned(
-                          top: 0, left: 0,
-                          child: Container(
-                            padding: const EdgeInsets.all(3),
-                            decoration: const BoxDecoration(color: Colors.red, shape: BoxShape.circle),
-                            child: const Text('3', style: TextStyle(color: Colors.white, fontSize: 10, fontWeight: FontWeight.bold)),
-                          ),
+                        Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                          decoration: BoxDecoration(color: const Color(0xFFDCFCE7), borderRadius: BorderRadius.circular(20)),
+                          child: const Text('+12.5% ▲', style: TextStyle(color: Color(0xFF16A34A), fontWeight: FontWeight.bold)),
+                        ),
+                        const Column(
+                          crossAxisAlignment: CrossAxisAlignment.end,
+                          children: [
+                            Text('إجمالي المبيعات', style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold, color: Color(0xFF0B3B6E))),
+                            Text('248,500 ر.س', style: TextStyle(fontSize: 26, fontWeight: FontWeight.bold, color: Color(0xFF0B3B6E))),
+                          ],
                         ),
                       ],
                     ),
-                    const SizedBox(width: 12),
-                    const CircleAvatar(radius: 22, backgroundColor: Colors.white, child: Icon(Icons.person, color: Color(0xFF1A4B7A), size: 28)),
+                    const SizedBox(height: 12),
+                    SizedBox(height: 70, child: CustomPaint(painter: _ChartPainter(), size: const Size(double.infinity, 70))),
                   ],
                 ),
               ),
-              const SizedBox(height: 14),
-              // البحث
-              Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 16),
-                child: Container(
-                  decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(14)),
-                  child: const TextField(
-                    textAlign: TextAlign.right,
-                    decoration: InputDecoration(
-                      hintText: 'ابحث عن عميل * منتج * مورد',
-                      hintStyle: TextStyle(color: Colors.grey),
-                      suffixIcon: Icon(Icons.search, color: Colors.grey),
-                      border: InputBorder.none,
-                      contentPadding: EdgeInsets.all(14),
-                    ),
-                  ),
-                ),
+            ),
+            const SizedBox(height: 16),
+            // احدث الفواتير
+            const Padding(
+              padding: EdgeInsets.symmetric(horizontal: 16),
+              child: Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  Text('عرض الكل ←', style: TextStyle(color: Color(0xFF0B6FE0), fontWeight: FontWeight.bold)),
+                  Text('أحدث الفواتير', style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold, color: Color(0xFF0B3B6E))),
+                ],
               ),
-              const SizedBox(height: 16),
-              // الكروت الكبيرة - صف اول
-              Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 16),
-                child: Row(
-                  children: const [
-                    MainCard(title: 'المشتريات', icon: Icons.inventory, color: Colors.orange),
-                    SizedBox(width: 10),
-                    MainCard(title: 'المخازن', icon: Icons.store, color: Colors.purple),
-                    SizedBox(width: 10),
-                    MainCard(title: 'المبيعات', icon: Icons.shopping_cart, color: Colors.blue),
-                  ],
-                ),
-              ),
-              const SizedBox(height: 12),
-              // صف ثاني
-              Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 16),
-                child: Row(
-                  children: const [
-                    MainCard(title: 'الصندوق', icon: Icons.account_balance_wallet, color: Colors.green),
-                    SizedBox(width: 10),
-                    MainCard(title: 'الحسابات', icon: Icons.calculate, color: Color(0xFF1A4B7A)),
-                    SizedBox(width: 10),
-                    Opacity(opacity: 0, child: MainCard(title: '', icon: Icons.add, color: Colors.white)),
-                  ],
-                ),
-              ),
-              const SizedBox(height: 18),
-              // الاجراءات السريعة
-              Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 12),
-                child: Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                  children: const [
-                    SmallAction(title: 'قيد يومي', icon: Icons.receipt, color: Colors.purple),
-                    SmallAction(title: 'فاتورة جديدة', icon: Icons.add_circle, color: Colors.blue),
-                    SmallAction(title: 'سند قبض', icon: Icons.list_alt, color: Colors.green),
-                    SmallAction(title: 'عرض سعر', icon: Icons.description, color: Colors.orange),
-                    SmallAction(title: 'كشف حساب', icon: Icons.account_balance, color: Color(0xFF1A4B7A)),
-                  ],
-                ),
-              ),
-              const SizedBox(height: 18),
-              // الرسم البياني
-              Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 16),
-                child: Container(
-                  padding: const EdgeInsets.all(16),
-                  decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(16)),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Row(
-                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                        children: [
-                          const Text('إجمالي المبيعات', style: TextStyle(fontSize: 16, color: Colors.black87)),
-                          Container(
-                            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                            decoration: BoxDecoration(color: Colors.green.withOpacity(0.15), borderRadius: BorderRadius.circular(20)),
-                            child: const Text('+12.5% ▲', style: TextStyle(color: Colors.green, fontWeight: FontWeight.bold)),
-                          ),
-                        ],
-                      ),
-                      const Text('248,500 ر.س', style: TextStyle(fontSize: 28, fontWeight: FontWeight.bold, color: Color(0xFF1A4B7A))),
-                      const SizedBox(height: 10),
-                      const SizedBox(height: 90, width: double.infinity, child: CustomPaint(painter: ChartPainter())),
-                    ],
-                  ),
-                ),
-              ),
-              const SizedBox(height: 20),
-            ],
-          ),
+            ),
+            const SizedBox(height: 10),
+            _invoiceCard('فاتورة #10234', 'شركة النور للتجارة - 21 أغسطس 2024', '8,200 ر.س', 'معلقة', const Color(0xFFF59E0B)),
+            _invoiceCard('فاتورة #10232', 'شركة البيان - 20 أغسطس 2024', '21,000 ر.س', 'مدفوعة', const Color(0xFF16A34A)),
+            const SizedBox(height: 90),
+          ],
         ),
-        floatingActionButton: Container(
-          decoration: const BoxDecoration(color: Colors.blue, shape: BoxShape.circle),
-          child: IconButton(icon: const Icon(Icons.add, color: Colors.white, size: 30), onPressed: () {}),
-        ),
-        floatingActionButtonLocation: FloatingActionButtonLocation.centerDocked,
-        bottomNavigationBar: BottomAppBar(
-          shape: const CircularNotchedRectangle(),
-          notchMargin: 8,
-          child: Row(
-            mainAxisAlignment: MainAxisAlignment.spaceAround,
-            children: const [
-              BottomItem(icon: Icons.home, label: 'الرئيسية', active: true),
-              BottomItem(icon: Icons.receipt_long, label: 'الفواتير', active: false),
-              SizedBox(width: 40),
-              BottomItem(icon: Icons.bar_chart, label: 'التقارير', active: false),
-              BottomItem(icon: Icons.settings, label: 'الإعدادات', active: false),
-            ],
-          ),
-        ),
+      ),
+      bottomNavigationBar: BottomNavigationBar(
+        currentIndex: currentIndex,
+        onTap: (i) => setState(() => currentIndex = i),
+        selectedItemColor: const Color(0xFF0B3B6E),
+        unselectedItemColor: Colors.grey,
+        type: BottomNavigationBarType.fixed,
+        items: const [
+          BottomNavigationBarItem(icon: Icon(Icons.home), label: 'الرئيسية'),
+          BottomNavigationBarItem(icon: Icon(Icons.receipt_long), label: 'الفواتير'),
+          BottomNavigationBarItem(icon: Icon(Icons.add_circle, size: 40, color: Color(0xFF0B6FE0)), label: 'إضافة'),
+          BottomNavigationBarItem(icon: Icon(Icons.bar_chart), label: 'التقارير'),
+          BottomNavigationBarItem(icon: Icon(Icons.settings), label: 'الإعدادات'),
+        ],
       ),
     );
   }
-}
 
-class MainCard extends StatelessWidget {
-  final String title;
-  final IconData icon;
-  final Color color;
-  const MainCard({super.key, required this.title, required this.icon, required this.color});
-  @override
-  Widget build(BuildContext context) {
+  Widget _bigButton(String title, IconData icon, Color color) {
     return Expanded(
       child: Container(
-        height: 105,
-        decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(16)),
+        height: 110,
+        decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(20)),
         child: Column(
           mainAxisAlignment: MainAxisAlignment.center,
           children: [
-            Icon(icon, color: color, size: 42),
+            Icon(icon, size: 48, color: color),
             const SizedBox(height: 8),
-            Text(title, style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 15)),
+            Text(title, style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold, color: Color(0xFF0B3B6E))),
           ],
         ),
       ),
     );
   }
-}
 
-class SmallAction extends StatelessWidget {
-  final String title;
-  final IconData icon;
-  final Color color;
-  const SmallAction({super.key, required this.title, required this.icon, required this.color});
-  @override
-  Widget build(BuildContext context) {
+  Widget _smallButton(String title, IconData icon, Color color) {
     return Column(
       children: [
         Container(
-          padding: const EdgeInsets.all(12),
-          decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(14)),
-          child: Icon(icon, color: color, size: 24),
+          padding: const EdgeInsets.all(10),
+          decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(12)),
+          child: Icon(icon, color: color, size: 22),
         ),
-        const SizedBox(height: 6),
+        const SizedBox(height: 4),
         Text(title, style: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold)),
       ],
     );
   }
-}
 
-class BottomItem extends StatelessWidget {
-  final IconData icon;
-  final String label;
-  final bool active;
-  const BottomItem({super.key, required this.icon, required this.label, required this.active});
-  @override
-  Widget build(BuildContext context) {
-    return Column(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        Icon(icon, color: active ? Colors.blue : Colors.grey, size: 26),
-        Text(label, style: TextStyle(fontSize: 11, color: active ? Colors.blue : Colors.grey)),
-      ],
+  Widget _invoiceCard(String title, String subtitle, String price, String status, Color statusColor) {
+    return Container(
+      margin: const EdgeInsets.symmetric(horizontal: 16, vertical: 5),
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(16)),
+      child: Row(
+        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+        children: [
+          Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 3),
+                decoration: BoxDecoration(color: statusColor.withOpacity(0.15), borderRadius: BorderRadius.circular(20)),
+                child: Text(status, style: TextStyle(color: statusColor, fontWeight: FontWeight.bold, fontSize: 12)),
+              ),
+              const SizedBox(height: 6),
+              Text(price, style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16)),
+            ],
+          ),
+          Column(
+            crossAxisAlignment: CrossAxisAlignment.end,
+            children: [
+              Text(title, style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16, color: Color(0xFF0B3B6E))),
+              Text(subtitle, style: const TextStyle(color: Colors.grey, fontSize: 12)),
+            ],
+          ),
+        ],
+      ),
     );
   }
 }
 
-class ChartPainter extends CustomPainter {
-  const ChartPainter();
+class _ChartPainter extends CustomPainter {
   @override
   void paint(Canvas canvas, Size size) {
-    final paint = Paint()..color = const Color(0xFF2196F3)..strokeWidth = 3..style = PaintingStyle.stroke..strokeCap = StrokeCap.round;
+    final paint = Paint()..color = const Color(0xFF0B6FE0)..strokeWidth = 3..style = PaintingStyle.stroke;
     final path = Path();
-    path.moveTo(0, size.height * 0.7);
-    path.lineTo(size.width * 0.15, size.height * 0.4);
-    path.lineTo(size.width * 0.3, size.height * 0.6);
-    path.lineTo(size.width * 0.45, size.height * 0.3);
-    path.lineTo(size.width * 0.6, size.height * 0.55);
-    path.lineTo(size.width * 0.75, size.height * 0.35);
-    path.lineTo(size.width * 0.9, size.height * 0.5);
-    path.lineTo(size.width, size.height * 0.2);
+    final points = [0.7, 0.5, 0.6, 0.35, 0.5, 0.3, 0.55, 0.25, 0.4, 0.2, 0.45, 0.15];
+    for (int i = 0; i < points.length; i++) {
+      final x = size.width / (points.length - 1) * i;
+      final y = size.height * points[i];
+      if (i == 0) {
+        path.moveTo(x, y);
+      } else {
+        path.lineTo(x, y);
+      }
+    }
     canvas.drawPath(path, paint);
   }
   @override
