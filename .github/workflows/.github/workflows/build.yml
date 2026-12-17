@@ -1,21 +1,50 @@
-name: Build Secure APK
-on: [push]
+name: Build APK
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
 jobs:
   build:
     runs-on: ubuntu-latest
+
     steps:
-      - uses: actions/checkout@v3
-      - uses: subosito/flutter-action@v2
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Setup Flutter
+        uses: subosito/flutter-action@v2
         with:
-          flutter-version: '3.22.0'
-          channel: 'stable'
-      - name: Fix old Gradle project
+          channel: stable
+
+      - name: Backup your code
         run: |
-          rm -rf android
-          flutter create . --platforms=android --project-name mohaseb_app
-      - run: flutter pub get
-      - run: flutter build apk --release
-      - uses: actions/upload-artifact@v4
+          mkdir -p /tmp/backup
+          cp -r lib /tmp/backup/lib || true
+          cp pubspec.yaml /tmp/backup/pubspec.yaml || true
+
+      - name: Create missing Android files
+        run: flutter create . --platforms=android --org com.daftari.app --project-name daftari_erp
+
+      - name: Restore your code
+        run: |
+          rm -rf lib
+          cp -r /tmp/backup/lib lib
+          cp /tmp/backup/pubspec.yaml pubspec.yaml || true
+
+      - name: Get packages
+        run: flutter pub get
+
+      - name: Analyze code
+        run: flutter analyze --no-fatal-infos --no-fatal-warnings || true
+
+      - name: Build APK
+        run: flutter build apk --release
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
         with:
-          name: mohaseb-app-apk
+          name: daftari-apk
           path: build/app/outputs/flutter-apk/app-release.apk
