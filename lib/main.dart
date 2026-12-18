@@ -326,7 +326,7 @@ class _HomePageState extends State<HomePage> {
                     const SizedBox(
                       height: 76,
                       width: double.infinity,
-                      child: CustomPaint(painter: _ChartPainter()),
+                      child: CustomPaint(painter: _ChartPainter(isDarkBackground: false)),
                     ),
                   ],
                 ),
@@ -598,7 +598,7 @@ class _SalesInvoiceItem {
   });
 }
 
-// صفحة المبيعات المستوحاة من الصورة الأولى
+// صفحة المبيعات
 class SalesPage extends StatefulWidget {
   const SalesPage({super.key});
 
@@ -842,7 +842,7 @@ class _SalesPageState extends State<SalesPage> {
                     const SizedBox(
                       height: 64,
                       width: double.infinity,
-                      child: CustomPaint(painter: _ChartPainter()),
+                      child: CustomPaint(painter: _ChartPainter(isDarkBackground: true)),
                     ),
                     const SizedBox(height: 6),
                     const Row(
@@ -1118,7 +1118,63 @@ class _SalesPageState extends State<SalesPage> {
   }
 }
 
-// صفحات الأزرار الكبيرة
+// رسم بياني بسيط للبطاقات
+class _ChartPainter extends CustomPainter {
+  final bool isDarkBackground;
+  const _ChartPainter({this.isDarkBackground = false});
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final lineColor = isDarkBackground ? Colors.white : const Color(0xFF0B6FE0);
+    final fillColor = isDarkBackground
+        ? Colors.white.withValues(alpha: 0.18)
+        : const Color(0xFF0B6FE0).withValues(alpha: 0.12);
+
+    final points = [
+      Offset(0, size.height * 0.72),
+      Offset(size.width * 0.16, size.height * 0.56),
+      Offset(size.width * 0.33, size.height * 0.65),
+      Offset(size.width * 0.5, size.height * 0.38),
+      Offset(size.width * 0.66, size.height * 0.45),
+      Offset(size.width * 0.83, size.height * 0.22),
+      Offset(size.width, size.height * 0.15),
+    ];
+
+    final path = Path()..moveTo(points.first.dx, points.first.dy);
+    for (int i = 1; i < points.length; i++) {
+      final p0 = points[i - 1];
+      final p1 = points[i];
+      final controlX = (p0.dx + p1.dx) / 2;
+      path.cubicTo(controlX, p0.dy, controlX, p1.dy, p1.dx, p1.dy);
+    }
+
+    final fillPath = Path.from(path)
+      ..lineTo(size.width, size.height)
+      ..lineTo(0, size.height)
+      ..close();
+
+    final fillPaint = Paint()
+      ..color = fillColor
+      ..style = PaintingStyle.fill;
+    canvas.drawPath(fillPath, fillPaint);
+
+    final linePaint = Paint()
+      ..color = lineColor
+      ..strokeWidth = 3
+      ..style = PaintingStyle.stroke
+      ..strokeCap = StrokeCap.round;
+    canvas.drawPath(path, linePaint);
+
+    final dotPaint = Paint()..color = lineColor;
+    canvas.drawCircle(points.last, 4.5, dotPaint);
+  }
+
+  @override
+  bool shouldRepaint(covariant _ChartPainter oldDelegate) =>
+      oldDelegate.isDarkBackground != isDarkBackground;
+}
+
+// صفحات الأزرار الكبيرة والصغيرة
 class PurchasesPage extends StatelessWidget {
   const PurchasesPage({super.key});
   @override
@@ -1158,4 +1214,178 @@ class AccountsPage extends StatelessWidget {
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: AppBar(title: const Text('الحسابات'), backgroundColor: const Color(0xFF0B3B6E), foregroundColor: Colors.white),
-      body: const Center(child: Text('صفحة الحسابات', style:
+      body: const Center(child: Text('صفحة الحسابات', style: TextStyle(fontSize: 22, fontWeight: FontWeight.bold))),
+    );
+  }
+}
+
+class NotificationsPage extends StatelessWidget {
+  const NotificationsPage({super.key});
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(title: const Text('الإشعارات'), backgroundColor: const Color(0xFF0B3B6E), foregroundColor: Colors.white),
+      body: const Center(child: Text('لا توجد إشعارات جديدة', style: TextStyle(fontSize: 18))),
+    );
+  }
+}
+
+class ProfilePage extends StatelessWidget {
+  const ProfilePage({super.key});
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(title: const Text('الملف الشخصي'), backgroundColor: const Color(0xFF0B3B6E), foregroundColor: Colors.white),
+      body: const Center(child: Text('صفحة الملف الشخصي', style: TextStyle(fontSize: 20, fontWeight: FontWeight.bold))),
+    );
+  }
+}
+
+class SearchResultsPage extends StatelessWidget {
+  final String query;
+  const SearchResultsPage({super.key, required this.query});
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(title: Text('نتائج البحث: $query'), backgroundColor: const Color(0xFF0B3B6E), foregroundColor: Colors.white),
+      body: Center(child: Text('لا توجد نتائج مطابقة لـ "$query"', style: const TextStyle(fontSize: 18))),
+    );
+  }
+}
+
+class DailyJournalPage extends StatelessWidget {
+  const DailyJournalPage({super.key});
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(title: const Text('قيد يومي'), backgroundColor: const Color(0xFF0B3B6E), foregroundColor: Colors.white),
+      body: const Center(child: Text('صفحة القيود اليومية', style: TextStyle(fontSize: 20, fontWeight: FontWeight.bold))),
+    );
+  }
+}
+
+class NewInvoicePage extends StatelessWidget {
+  const NewInvoicePage({super.key});
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(title: const Text('فاتورة جديدة'), backgroundColor: const Color(0xFF0B3B6E), foregroundColor: Colors.white),
+      body: const Center(child: Text('صفحة إنشاء فاتورة جديدة', style: TextStyle(fontSize: 20, fontWeight: FontWeight.bold))),
+    );
+  }
+}
+
+class ReceiptVoucherPage extends StatelessWidget {
+  const ReceiptVoucherPage({super.key});
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(title: const Text('سند قبض'), backgroundColor: const Color(0xFF0B3B6E), foregroundColor: Colors.white),
+      body: const Center(child: Text('صفحة سند القبض', style: TextStyle(fontSize: 20, fontWeight: FontWeight.bold))),
+    );
+  }
+}
+
+class QuotationPage extends StatelessWidget {
+  const QuotationPage({super.key});
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(title: const Text('عرض سعر'), backgroundColor: const Color(0xFF0B3B6E), foregroundColor: Colors.white),
+      body: const Center(child: Text('صفحة عرض السعر', style: TextStyle(fontSize: 20, fontWeight: FontWeight.bold))),
+    );
+  }
+}
+
+class AccountStatementPage extends StatelessWidget {
+  const AccountStatementPage({super.key});
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(title: const Text('كشف حساب'), backgroundColor: const Color(0xFF0B3B6E), foregroundColor: Colors.white),
+      body: const Center(child: Text('صفحة كشف الحساب', style: TextStyle(fontSize: 20, fontWeight: FontWeight.bold))),
+    );
+  }
+}
+
+class InvoicesPage extends StatelessWidget {
+  const InvoicesPage({super.key});
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(title: const Text('الفواتير'), backgroundColor: const Color(0xFF0B3B6E), foregroundColor: Colors.white),
+      body: const Center(child: Text('صفحة جميع الفواتير', style: TextStyle(fontSize: 20, fontWeight: FontWeight.bold))),
+    );
+  }
+}
+
+class AddNewPage extends StatelessWidget {
+  const AddNewPage({super.key});
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(title: const Text('إضافة جديدة'), backgroundColor: const Color(0xFF0B3B6E), foregroundColor: Colors.white),
+      body: const Center(child: Text('صفحة الإضافة السريعة', style: TextStyle(fontSize: 20, fontWeight: FontWeight.bold))),
+    );
+  }
+}
+
+class ReportsPage extends StatelessWidget {
+  const ReportsPage({super.key});
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(title: const Text('التقارير'), backgroundColor: const Color(0xFF0B3B6E), foregroundColor: Colors.white),
+      body: const Center(child: Text('صفحة التقارير', style: TextStyle(fontSize: 20, fontWeight: FontWeight.bold))),
+    );
+  }
+}
+
+class SettingsPage extends StatelessWidget {
+  const SettingsPage({super.key});
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(title: const Text('الإعدادات'), backgroundColor: const Color(0xFF0B3B6E), foregroundColor: Colors.white),
+      body: const Center(child: Text('صفحة الإعدادات', style: TextStyle(fontSize: 20, fontWeight: FontWeight.bold))),
+    );
+  }
+}
+
+class InvoiceDetailsPage extends StatelessWidget {
+  final String title;
+  final String subtitle;
+  final String price;
+  final String status;
+
+  const InvoiceDetailsPage({
+    super.key,
+    required this.title,
+    required this.subtitle,
+    required this.price,
+    required this.status,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(title: Text(title), backgroundColor: const Color(0xFF0B3B6E), foregroundColor: Colors.white),
+      body: Padding(
+        padding: const EdgeInsets.all(20),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(title, style: const TextStyle(fontSize: 22, fontWeight: FontWeight.bold)),
+            const SizedBox(height: 8),
+            Text(subtitle, style: const TextStyle(fontSize: 15, color: Colors.grey)),
+            const SizedBox(height: 16),
+            Text('المبلغ: $price', style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
+            const SizedBox(height: 8),
+            Text('الحالة: $status', style: const TextStyle(fontSize: 16)),
+          ],
+        ),
+      ),
+    );
+  }
+}
