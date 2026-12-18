@@ -582,6 +582,542 @@ class _HomePageState extends State<HomePage> {
   }
 }
 
+// صفحة المبيعات المستوحاة من الصورة
+class SalesPage extends StatefulWidget {
+  const SalesPage({super.key});
+
+  @override
+  State<SalesPage> createState() => _SalesPageState();
+}
+
+class _SalesPageState extends State<SalesPage> {
+  final TextEditingController _searchController = TextEditingController();
+  int _navIndex = 0;
+
+  final List<_SalesInvoiceItem> _invoices = const [
+    _SalesInvoiceItem(
+      initial: 'أ',
+      customer: 'أحمد بن صالح العريفي',
+      meta: 'INV-1024 • 10:24 صباحاً',
+      amount: '125,000 ر.ي',
+      isPaid: true,
+    ),
+    _SalesInvoiceItem(
+      initial: 'م',
+      customer: 'محمد عبدالله الحداد',
+      meta: 'INV-1023 • 09:47 صباحاً',
+      amount: '78,500 ر.ي',
+      isPaid: false,
+    ),
+    _SalesInvoiceItem(
+      initial: 'س',
+      customer: 'سارة علي باحارث',
+      meta: 'INV-1022 • 09:15 صباحاً',
+      amount: '210,000 ر.ي',
+      isPaid: true,
+    ),
+    _SalesInvoiceItem(
+      initial: 'خ',
+      customer: 'خالد عمر الشيباني',
+      meta: 'INV-1021 • أمس - 08:32 مساءً',
+      amount: '96,000 ر.ي',
+      isPaid: false,
+    ),
+  ];
+
+  @override
+  void dispose() {
+    _searchController.dispose();
+    super.dispose();
+  }
+
+  void _open(Widget page) {
+    Navigator.push(context, MaterialPageRoute(builder: (_) => page));
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final q = _searchController.text.trim().toLowerCase();
+    final filtered = q.isEmpty
+        ? _invoices
+        : _invoices
+            .where((item) =>
+                item.customer.toLowerCase().contains(q) ||
+                item.meta.toLowerCase().contains(q))
+            .toList();
+
+    return Scaffold(
+      backgroundColor: const Color(0xFFF4F6FA),
+      body: SafeArea(
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.fromLTRB(16, 12, 16, 20),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              // رأس الصفحة
+              Row(
+                children: [
+                  IconButton(
+                    onPressed: () => Navigator.pop(context),
+                    icon: const Icon(Icons.arrow_forward_ios_rounded, size: 20),
+                    tooltip: 'رجوع',
+                  ),
+                  const SizedBox(width: 4),
+                  const Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        'المبيعات',
+                        style: TextStyle(
+                          fontSize: 21,
+                          fontWeight: FontWeight.w800,
+                          color: Color(0xFF1E293B),
+                        ),
+                      ),
+                      Row(
+                        children: [
+                          Icon(Icons.location_on, size: 14, color: Color(0xFF64748B)),
+                          SizedBox(width: 2),
+                          Text(
+                            'عدن - اليمن',
+                            style: TextStyle(fontSize: 12, color: Color(0xFF64748B)),
+                          ),
+                        ],
+                      ),
+                    ],
+                  ),
+                  const Spacer(),
+                  Container(
+                    width: 40,
+                    height: 40,
+                    decoration: BoxDecoration(
+                      color: Colors.white,
+                      borderRadius: BorderRadius.circular(12),
+                      border: Border.all(color: const Color(0xFFE2E8F0)),
+                    ),
+                    child: IconButton(
+                      onPressed: () => _open(const NotificationsPage()),
+                      icon: const Icon(Icons.notifications_none_rounded, size: 22),
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  InkWell(
+                    borderRadius: BorderRadius.circular(22),
+                    onTap: () => _open(const ProfilePage()),
+                    child: const CircleAvatar(
+                      radius: 20,
+                      backgroundColor: Color(0xFFDBEAFE),
+                      child: Icon(Icons.person, color: Color(0xFF1D4ED8)),
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 14),
+
+              // شريط البحث والفلترة
+              Row(
+                children: [
+                  Container(
+                    width: 44,
+                    height: 46,
+                    decoration: BoxDecoration(
+                      color: Colors.white,
+                      borderRadius: BorderRadius.circular(14),
+                      border: Border.all(color: const Color(0xFFE2E8F0)),
+                    ),
+                    child: IconButton(
+                      onPressed: () => _open(const InvoicesPage()),
+                      icon: const Icon(Icons.tune_rounded, color: Color(0xFF334155)),
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Container(
+                      height: 46,
+                      padding: const EdgeInsets.symmetric(horizontal: 12),
+                      decoration: BoxDecoration(
+                        color: Colors.white,
+                        borderRadius: BorderRadius.circular(14),
+                        border: Border.all(color: const Color(0xFFE2E8F0)),
+                      ),
+                      child: TextField(
+                        controller: _searchController,
+                        onChanged: (_) => setState(() {}),
+                        decoration: const InputDecoration(
+                          border: InputBorder.none,
+                          hintText: 'ابحث عن عميل - فاتورة',
+                          hintStyle: TextStyle(color: Color(0xFF94A3B8), fontSize: 13),
+                          prefixIcon: Icon(Icons.search, color: Color(0xFF94A3B8), size: 20),
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 14),
+
+              // بطاقة إجمالي مبيعات اليوم الزرقاء
+              Container(
+                padding: const EdgeInsets.all(18),
+                decoration: BoxDecoration(
+                  gradient: const LinearGradient(
+                    colors: [Color(0xFF2563EB), Color(0xFF1D4ED8)],
+                    begin: Alignment.topRight,
+                    end: Alignment.bottomLeft,
+                  ),
+                  borderRadius: BorderRadius.circular(20),
+                  boxShadow: [
+                    BoxShadow(
+                      color: const Color(0xFF2563EB).withValues(alpha: 0.28),
+                      blurRadius: 16,
+                      offset: const Offset(0, 8),
+                    ),
+                  ],
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const Row(
+                      children: [
+                        Icon(Icons.calendar_today_rounded, color: Colors.white70, size: 15),
+                        SizedBox(width: 6),
+                        Text(
+                          'إجمالي مبيعات اليوم',
+                          style: TextStyle(color: Colors.white70, fontSize: 13),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 6),
+                    const Text(
+                      '850,000 ريال يمني',
+                      style: TextStyle(
+                        color: Colors.white,
+                        fontSize: 26,
+                        fontWeight: FontWeight.w800,
+                      ),
+                    ),
+                    const SizedBox(height: 10),
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        const Text(
+                          'مقارنة بالأمس',
+                          style: TextStyle(color: Colors.white70, fontSize: 12),
+                        ),
+                        Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                          decoration: BoxDecoration(
+                            color: Colors.white.withValues(alpha: 0.2),
+                            borderRadius: BorderRadius.circular(20),
+                          ),
+                          child: const Text(
+                            '▲ +12.5%',
+                            textDirection: TextDirection.ltr,
+                            style: TextStyle(
+                              color: Colors.white,
+                              fontWeight: FontWeight.bold,
+                              fontSize: 12,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 14),
+                    SizedBox(
+                      height: 64,
+                      width: double.infinity,
+                      child: CustomPaint(painter: _ChartPainter()),
+                    ),
+                    const SizedBox(height: 6),
+                    const Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        Text('السبت', style: TextStyle(color: Colors.white70, fontSize: 10)),
+                        Text('الأحد', style: TextStyle(color: Colors.white70, fontSize: 10)),
+                        Text('الإثنين', style: TextStyle(color: Colors.white70, fontSize: 10)),
+                        Text('الثلاثاء', style: TextStyle(color: Colors.white70, fontSize: 10)),
+                        Text('الأربعاء', style: TextStyle(color: Colors.white70, fontSize: 10)),
+                        Text('الخميس', style: TextStyle(color: Colors.white70, fontSize: 10)),
+                        Text('الجمعة', style: TextStyle(color: Colors.white70, fontSize: 10)),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 18),
+
+              // إجراءات سريعة
+              Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  const Text(
+                    'إجراءات سريعة',
+                    style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold, color: Color(0xFF1E293B)),
+                  ),
+                  InkWell(
+                    onTap: () => _open(const InvoicesPage()),
+                    child: const Text(
+                      'عرض الكل <',
+                      style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: Color(0xFF2563EB)),
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 10),
+              Row(
+                children: [
+                  Expanded(
+                    child: _quickActionTile(
+                      title: 'ابدأ البيع',
+                      subtitle: 'نقطة بيع سريعة',
+                      icon: Icons.point_of_sale_rounded,
+                      color: const Color(0xFF16A34A),
+                      bg: Colors.white,
+                      onTap: () => _open(const NewInvoicePage()),
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: _quickActionTile(
+                      title: 'فاتورة جديدة',
+                      subtitle: 'إنشاء فاتورة الآن',
+                      icon: Icons.post_add_rounded,
+                      color: const Color(0xFF2563EB),
+                      bg: const Color(0xFFEFF6FF),
+                      onTap: () => _open(const NewInvoicePage()),
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 10),
+              Row(
+                children: [
+                  Expanded(
+                    child: _quickActionTile(
+                      title: 'الفواتير',
+                      subtitle: 'عرض وسجل الفواتير',
+                      icon: Icons.description_rounded,
+                      color: const Color(0xFFD97706),
+                      bg: Colors.white,
+                      onTap: () => _open(const InvoicesPage()),
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: _quickActionTile(
+                      title: 'العملاء',
+                      subtitle: 'إدارة العملاء',
+                      icon: Icons.groups_rounded,
+                      color: const Color(0xFF0284C7),
+                      bg: Colors.white,
+                      onTap: () => _open(const AccountsPage()),
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 18),
+
+              // أحدث الفواتير
+              Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  const Text(
+                    'أحدث الفواتير',
+                    style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold, color: Color(0xFF1E293B)),
+                  ),
+                  InkWell(
+                    onTap: () => _open(const InvoicesPage()),
+                    child: const Text(
+                      'عرض الكل <',
+                      style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: Color(0xFF2563EB)),
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 10),
+              Container(
+                decoration: BoxDecoration(
+                  color: Colors.white,
+                  borderRadius: BorderRadius.circular(18),
+                  border: Border.all(color: const Color(0xFFE2E8F0)),
+                ),
+                child: Column(
+                  children: filtered.map((item) {
+                    final statusColor = item.isPaid ? const Color(0xFF16A34A) : const Color(0xFFD97706);
+                    final statusBg = item.isPaid ? const Color(0xFFDCFCE7) : const Color(0xFFFEF3C7);
+                    final statusText = item.isPaid ? 'مدفوعة •' : 'غير مدفوعة •';
+
+                    return InkWell(
+                      onTap: () => _open(
+                        InvoiceDetailsPage(
+                          title: item.customer,
+                          subtitle: item.meta,
+                          price: item.amount,
+                          status: item.isPaid ? 'مدفوعة' : 'غير مدفوعة',
+                        ),
+                      ),
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+                        child: Row(
+                          children: [
+                            CircleAvatar(
+                              radius: 18,
+                              backgroundColor: const Color(0xFFEEF2FF),
+                              child: Text(
+                                item.initial,
+                                style: const TextStyle(
+                                  color: Color(0xFF1D4ED8),
+                                  fontWeight: FontWeight.bold,
+                                ),
+                              ),
+                            ),
+                            const SizedBox(width: 10),
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    item.customer,
+                                    style: const TextStyle(
+                                      fontSize: 13,
+                                      fontWeight: FontWeight.bold,
+                                      color: Color(0xFF1E293B),
+                                    ),
+                                  ),
+                                  const SizedBox(height: 2),
+                                  Text(
+                                    item.meta,
+                                    style: const TextStyle(fontSize: 11, color: Color(0xFF64748B)),
+                                  ),
+                                ],
+                              ),
+                            ),
+                            Column(
+                              crossAxisAlignment: CrossAxisAlignment.end,
+                              children: [
+                                Text(
+                                  item.amount,
+                                  style: const TextStyle(
+                                    fontSize: 13,
+                                    fontWeight: FontWeight.w800,
+                                    color: Color(0xFF0F172A),
+                                  ),
+                                ),
+                                const SizedBox(height: 4),
+                                Container(
+                                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                                  decoration: BoxDecoration(
+                                    color: statusBg,
+                                    borderRadius: BorderRadius.circular(12),
+                                  ),
+                                  child: Text(
+                                    statusText,
+                                    style: TextStyle(
+                                      fontSize: 10,
+                                      fontWeight: FontWeight.bold,
+                                      color: statusColor,
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ],
+                        ),
+                      ),
+                    );
+                  }).toList(),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+      bottomNavigationBar: BottomNavigationBar(
+        currentIndex: _navIndex,
+        onTap: (i) {
+          setState(() => _navIndex = i);
+          if (i == 0) Navigator.pop(context);
+          if (i == 1) _open(const InvoicesPage());
+          if (i == 2) _open(const NewInvoicePage());
+          if (i == 3) _open(const ReportsPage());
+          if (i == 4) _open(const SettingsPage());
+        },
+        backgroundColor: Colors.white,
+        selectedItemColor: const Color(0xFF2563EB),
+        unselectedItemColor: const Color(0xFF94A3B8),
+        type: BottomNavigationBarType.fixed,
+        items: const [
+          BottomNavigationBarItem(icon: Icon(Icons.home_rounded), label: 'الرئيسية'),
+          BottomNavigationBarItem(icon: Icon(Icons.receipt_long_rounded), label: 'الفواتير'),
+          BottomNavigationBarItem(
+            icon: Icon(Icons.add_circle_rounded, size: 40, color: Color(0xFF16A34A)),
+            label: 'إضافة',
+          ),
+          BottomNavigationBarItem(icon: Icon(Icons.bar_chart_rounded), label: 'التقارير'),
+          BottomNavigationBarItem(icon: Icon(Icons.settings_rounded), label: 'الإعدادات'),
+        ],
+      ),
+    );
+  }
+
+  Widget _quickActionTile({
+    required String title,
+    required String subtitle,
+    required IconData icon,
+    required Color color,
+    required Color bg,
+    required VoidCallback onTap,
+  }) {
+    return Material(
+      color: bg,
+      borderRadius: BorderRadius.circular(16),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(16),
+        onTap: onTap,
+        child: Container(
+          padding: const EdgeInsets.all(14),
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(16),
+            border: Border.all(color: const Color(0xFFE2E8F0)),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Icon(icon, color: color, size: 24),
+              const SizedBox(height: 8),
+              Text(
+                title,
+                style: const TextStyle(fontSize: 14, fontWeight: FontWeight.bold, color: Color(0xFF1E293B)),
+              ),
+              const SizedBox(height: 2),
+              Text(
+                subtitle,
+                style: const TextStyle(fontSize: 11, color: Color(0xFF64748B)),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _SalesInvoiceItem {
+  final String initial;
+  final String customer;
+  final String meta;
+  final String amount;
+  final bool isPaid;
+
+  const _SalesInvoiceItem({
+    required this.initial,
+    required this.customer,
+    required this.meta,
+    required this.amount,
+    required this.isPaid,
+  });
+}
+
 // صفحات الأزرار الكبيرة
 class PurchasesPage extends StatelessWidget {
   const PurchasesPage({super.key});
@@ -605,17 +1141,6 @@ class WarehousesPage extends StatelessWidget {
   }
 }
 
-class SalesPage extends StatelessWidget {
-  const SalesPage({super.key});
-  @override
-  Widget build(BuildContext context) {
-    return Scaffold(
-      appBar: AppBar(title: const Text('المبيعات'), backgroundColor: const Color(0xFF0B3B6E), foregroundColor: Colors.white),
-      body: const Center(child: Text('صفحة المبيعات', style: TextStyle(fontSize: 22, fontWeight: FontWeight.bold))),
-    );
-  }
-}
-
 class CashboxPage extends StatelessWidget {
   const CashboxPage({super.key});
   @override
@@ -633,225 +1158,4 @@ class AccountsPage extends StatelessWidget {
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: AppBar(title: const Text('الحسابات'), backgroundColor: const Color(0xFF0B3B6E), foregroundColor: Colors.white),
-      body: const Center(child: Text('صفحة الحسابات', style: TextStyle(fontSize: 22, fontWeight: FontWeight.bold))),
-    );
-  }
-}
-
-// صفحات الأزرار الصغيرة
-class DailyJournalPage extends StatelessWidget {
-  const DailyJournalPage({super.key});
-  @override
-  Widget build(BuildContext context) {
-    return Scaffold(
-      appBar: AppBar(title: const Text('قيد يومي'), backgroundColor: const Color(0xFF0B3B6E), foregroundColor: Colors.white),
-      body: const Center(child: Text('صفحة قيد يومي', style: TextStyle(fontSize: 22, fontWeight: FontWeight.bold))),
-    );
-  }
-}
-
-class NewInvoicePage extends StatelessWidget {
-  const NewInvoicePage({super.key});
-  @override
-  Widget build(BuildContext context) {
-    return Scaffold(
-      appBar: AppBar(title: const Text('فاتورة جديدة'), backgroundColor: const Color(0xFF0B3B6E), foregroundColor: Colors.white),
-      body: const Center(child: Text('صفحة فاتورة جديدة', style: TextStyle(fontSize: 22, fontWeight: FontWeight.bold))),
-    );
-  }
-}
-
-class ReceiptVoucherPage extends StatelessWidget {
-  const ReceiptVoucherPage({super.key});
-  @override
-  Widget build(BuildContext context) {
-    return Scaffold(
-      appBar: AppBar(title: const Text('سند قبض'), backgroundColor: const Color(0xFF0B3B6E), foregroundColor: Colors.white),
-      body: const Center(child: Text('صفحة سند قبض', style: TextStyle(fontSize: 22, fontWeight: FontWeight.bold))),
-    );
-  }
-}
-
-class QuotationPage extends StatelessWidget {
-  const QuotationPage({super.key});
-  @override
-  Widget build(BuildContext context) {
-    return Scaffold(
-      appBar: AppBar(title: const Text('عرض سعر'), backgroundColor: const Color(0xFF0B3B6E), foregroundColor: Colors.white),
-      body: const Center(child: Text('صفحة عرض سعر', style: TextStyle(fontSize: 22, fontWeight: FontWeight.bold))),
-    );
-  }
-}
-
-class AccountStatementPage extends StatelessWidget {
-  const AccountStatementPage({super.key});
-  @override
-  Widget build(BuildContext context) {
-    return Scaffold(
-      appBar: AppBar(title: const Text('كشف حساب'), backgroundColor: const Color(0xFF0B3B6E), foregroundColor: Colors.white),
-      body: const Center(child: Text('صفحة كشف حساب', style: TextStyle(fontSize: 22, fontWeight: FontWeight.bold))),
-    );
-  }
-}
-
-// صفحات الهيدر والبحث والفواتير والشريط السفلي
-class ProfilePage extends StatelessWidget {
-  const ProfilePage({super.key});
-  @override
-  Widget build(BuildContext context) {
-    return Scaffold(
-      appBar: AppBar(title: const Text('الملف الشخصي'), backgroundColor: const Color(0xFF0B3B6E), foregroundColor: Colors.white),
-      body: const Center(child: Text('صفحة الملف الشخصي', style: TextStyle(fontSize: 22, fontWeight: FontWeight.bold))),
-    );
-  }
-}
-
-class NotificationsPage extends StatelessWidget {
-  const NotificationsPage({super.key});
-  @override
-  Widget build(BuildContext context) {
-    return Scaffold(
-      appBar: AppBar(title: const Text('الإشعارات'), backgroundColor: const Color(0xFF0B3B6E), foregroundColor: Colors.white),
-      body: const Center(child: Text('صفحة الإشعارات', style: TextStyle(fontSize: 22, fontWeight: FontWeight.bold))),
-    );
-  }
-}
-
-class SearchResultsPage extends StatelessWidget {
-  final String query;
-  const SearchResultsPage({super.key, required this.query});
-  @override
-  Widget build(BuildContext context) {
-    return Scaffold(
-      appBar: AppBar(title: const Text('نتائج البحث'), backgroundColor: const Color(0xFF0B3B6E), foregroundColor: Colors.white),
-      body: Center(child: Text('نتائج البحث عن: $query', style: const TextStyle(fontSize: 20, fontWeight: FontWeight.bold))),
-    );
-  }
-}
-
-class InvoicesPage extends StatelessWidget {
-  const InvoicesPage({super.key});
-  @override
-  Widget build(BuildContext context) {
-    return Scaffold(
-      appBar: AppBar(title: const Text('الفواتير'), backgroundColor: const Color(0xFF0B3B6E), foregroundColor: Colors.white),
-      body: const Center(child: Text('صفحة جميع الفواتير', style: TextStyle(fontSize: 22, fontWeight: FontWeight.bold))),
-    );
-  }
-}
-
-class InvoiceDetailsPage extends StatelessWidget {
-  final String title;
-  final String subtitle;
-  final String price;
-  final String status;
-
-  const InvoiceDetailsPage({
-    super.key,
-    required this.title,
-    required this.subtitle,
-    required this.price,
-    required this.status,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    return Scaffold(
-      appBar: AppBar(title: Text(title), backgroundColor: const Color(0xFF0B3B6E), foregroundColor: Colors.white),
-      body: Center(
-        child: Column(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            Text(title, style: const TextStyle(fontSize: 22, fontWeight: FontWeight.bold)),
-            const SizedBox(height: 8),
-            Text(subtitle, style: const TextStyle(fontSize: 16, color: Colors.grey)),
-            const SizedBox(height: 8),
-            Text('$price - $status', style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
-class AddNewPage extends StatelessWidget {
-  const AddNewPage({super.key});
-  @override
-  Widget build(BuildContext context) {
-    return Scaffold(
-      appBar: AppBar(title: const Text('إضافة جديدة'), backgroundColor: const Color(0xFF0B3B6E), foregroundColor: Colors.white),
-      body: const Center(child: Text('صفحة الإضافة', style: TextStyle(fontSize: 22, fontWeight: FontWeight.bold))),
-    );
-  }
-}
-
-class ReportsPage extends StatelessWidget {
-  const ReportsPage({super.key});
-  @override
-  Widget build(BuildContext context) {
-    return Scaffold(
-      appBar: AppBar(title: const Text('التقارير'), backgroundColor: const Color(0xFF0B3B6E), foregroundColor: Colors.white),
-      body: const Center(child: Text('صفحة التقارير', style: TextStyle(fontSize: 22, fontWeight: FontWeight.bold))),
-    );
-  }
-}
-
-class SettingsPage extends StatelessWidget {
-  const SettingsPage({super.key});
-  @override
-  Widget build(BuildContext context) {
-    return Scaffold(
-      appBar: AppBar(title: const Text('الإعدادات'), backgroundColor: const Color(0xFF0B3B6E), foregroundColor: Colors.white),
-      body: const Center(child: Text('صفحة الإعدادات', style: TextStyle(fontSize: 22, fontWeight: FontWeight.bold))),
-    );
-  }
-}
-
-// رسم المخطط البياني بنفس التدرج الأزرق
-class _ChartPainter extends CustomPainter {
-  @override
-  void paint(Canvas canvas, Size size) {
-    final points = [0.78, 0.56, 0.66, 0.42, 0.62, 0.36, 0.60, 0.28, 0.46, 0.22, 0.42, 0.14];
-    final path = Path();
-    final fillPath = Path();
-
-    for (int i = 0; i < points.length; i++) {
-      final x = size.width / (points.length - 1) * i;
-      final y = size.height * points[i];
-      if (i == 0) {
-        path.moveTo(x, y);
-        fillPath.moveTo(x, size.height);
-        fillPath.lineTo(x, y);
-      } else {
-        path.lineTo(x, y);
-        fillPath.lineTo(x, y);
-      }
-    }
-
-    fillPath.lineTo(size.width, size.height);
-    fillPath.close();
-
-    final fillPaint = Paint()
-      ..shader = LinearGradient(
-        begin: Alignment.topCenter,
-        end: Alignment.bottomCenter,
-        colors: [
-          const Color(0xFF0B6FE0).withValues(alpha: 0.18),
-          const Color(0xFF0B6FE0).withValues(alpha: 0.0),
-        ],
-      ).createShader(Rect.fromLTWH(0, 0, size.width, size.height));
-
-    final strokePaint = Paint()
-      ..color = const Color(0xFF0B6FE0)
-      ..strokeWidth = 3
-      ..style = PaintingStyle.stroke
-      ..strokeCap = StrokeCap.round
-      ..strokeJoin = StrokeJoin.round;
-
-    canvas.drawPath(fillPath, fillPaint);
-    canvas.drawPath(path, strokePaint);
-  }
-
-  @override
-  bool shouldRepaint(covariant CustomPainter oldDelegate) => false;
-}
+      body: const Center(child: Text('صفحة الحساب
