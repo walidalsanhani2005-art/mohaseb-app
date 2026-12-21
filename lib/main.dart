@@ -1,10 +1,122 @@
 import 'package:flutter/material.dart';
+import 'package:path/path.dart' as p;
+import 'package:sqflite/sqflite.dart';
 
-void main() {
+Future<void> main() async {
+  WidgetsFlutterBinding.ensureInitialized();
+  await DaftariDatabase.instance.init();
   runApp(const DaftariApp());
 }
 
-// نموذج الصنف داخل الفاتورة
+// ============================================================================
+// طبقة قاعدة البيانات المحلية SQLite
+// ============================================================================
+class DaftariDatabase {
+  static final DaftariDatabase instance = DaftariDatabase._internal();
+  DaftariDatabase._internal();
+
+  Database? _db;
+  Database get db => _db!;
+
+  Future<void> init() async {
+    if (_db != null) return;
+    final dbPath = await getDatabasesPath();
+    final fullPath = p.join(dbPath, 'daftari_erp.db');
+
+    _db = await openDatabase(
+      fullPath,
+      version: 1,
+      onConfigure: (database) async {
+        await database.execute('PRAGMA foreign_keys = ON');
+      },
+      onCreate: (database, version) async {
+        await database.execute('''
+          CREATE TABLE invoices (
+            id TEXT PRIMARY KEY,
+            customer TEXT NOT NULL,
+            sales_rep TEXT NOT NULL DEFAULT '',
+            branch TEXT NOT NULL DEFAULT '',
+            date TEXT NOT NULL,
+            amount REAL NOT NULL,
+            paid_amount REAL NOT NULL,
+            discount REAL NOT NULL DEFAULT 0,
+            notes TEXT NOT NULL DEFAULT '',
+            status TEXT NOT NULL
+          )
+        ''');
+
+        await database.execute('''
+          CREATE TABLE invoice_items (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            invoice_id TEXT NOT NULL,
+            name TEXT NOT NULL,
+            quantity INTEGER NOT NULL,
+            price REAL NOT NULL,
+            FOREIGN KEY (invoice_id) REFERENCES invoices (id) ON DELETE CASCADE
+          )
+        ''');
+
+        await database.execute('''
+          CREATE TABLE purchases (
+            id TEXT PRIMARY KEY,
+            supplier TEXT NOT NULL,
+            branch TEXT NOT NULL DEFAULT '',
+            date TEXT NOT NULL,
+            amount REAL NOT NULL,
+            paid_amount REAL NOT NULL,
+            notes TEXT NOT NULL DEFAULT ''
+          )
+        ''');
+
+        await database.execute('''
+          CREATE TABLE warehouses (
+            id TEXT PRIMARY KEY,
+            name TEXT NOT NULL,
+            location TEXT NOT NULL DEFAULT '',
+            items_count INTEGER NOT NULL DEFAULT 0,
+            value REAL NOT NULL DEFAULT 0,
+            is_available INTEGER NOT NULL DEFAULT 1
+          )
+        ''');
+
+        await database.execute('''
+          CREATE TABLE cash_accounts (
+            id TEXT PRIMARY KEY,
+            name TEXT NOT NULL,
+            branch TEXT NOT NULL DEFAULT '',
+            type TEXT NOT NULL,
+            masked_number TEXT NOT NULL DEFAULT '',
+            balance REAL NOT NULL DEFAULT 0,
+            is_active INTEGER NOT NULL DEFAULT 1
+          )
+        ''');
+
+        await database.execute('''
+          CREATE TABLE cash_transactions (
+            id TEXT PRIMARY KEY,
+            title TEXT NOT NULL,
+            account_name TEXT NOT NULL,
+            branch TEXT NOT NULL DEFAULT '',
+            time_label TEXT NOT NULL,
+            amount REAL NOT NULL,
+            type TEXT NOT NULL
+          )
+        ''');
+      },
+    );
+
+    await Future.wait([
+      InvoiceStore.instance.loadFromDb(),
+      PurchaseStore.instance.loadFromDb(),
+      WarehouseStore.instance.loadFromDb(),
+      CashboxStore.instance.loadFromDb(),
+    ]);
+  }
+}
+
+// ============================================================================
+// نماذج الفواتير (المبيعات)
+// ============================================================================
 class InvoiceLineItem {
   String name;
   int quantity;
@@ -19,34 +131,173 @@ class InvoiceLineItem {
   double get total => quantity * price;
 }
 
-// نموذج الفاتورة الموحد للتطبيق
+enum InvoicePaymentStatus { paid, partial, overdue }
+
 class InvoiceItem {
   final String id;
   final String customer;
+  final String salesRep;
+  final String branch;
   final String date;
   final double amount;
+  final double paidAmount;
   final double discount;
   final String notes;
   final List<InvoiceLineItem> items;
-  bool isPaid;
+  InvoicePaymentStatus status;
+  bool selected;
 
   InvoiceItem({
     required this.id,
     required this.customer,
+    this.salesRep = '',
+    this.branch = '',
     required this.date,
     required this.amount,
+    double? paidAmount,
     this.discount = 0,
     this.notes = '',
     this.items = const [],
-    required this.isPaid,
-  });
+    InvoicePaymentStatus? status,
+    bool isPaid = true,
+    this.selected = false,
+  })  : paidAmount = paidAmount ?? (isPaid ? amount : 0),
+        status = status ??
+            (isPaid ? InvoicePaymentStatus.paid : InvoicePaymentStatus.overdue);
+
+  bool get isPaid => status == InvoicePaymentStatus.paid;
 
   String get initial => customer.trim().isNotEmpty ? customer.trim()[0] : 'ف';
   String get meta => '$id • $date';
   String get formattedAmount => '${amount.toStringAsFixed(0)} ر.ي';
 }
 
-// نموذج المخزن
+// ============================================================================
+// نماذج المشتريات
+// ============================================================================
+enum PurchasePaymentStatus { paid, partial, unpaid }
+
+class PurchaseItem {
+  final String id;
+  final String supplier;
+  final String branch;
+  final String date;
+  final double amount;
+  double paidAmount;
+  final String notes;
+
+  PurchaseItem({
+    required this.id,
+    required this.supplier,
+    this.branch = '',
+    required this.date,
+    required this.amount,
+    required this.paidAmount,
+    this.notes = '',
+  });
+
+  double get remainingAmount =>
+      (amount - paidAmount) < 0 ? 0 : (amount - paidAmount);
+
+  PurchasePaymentStatus get status {
+    if (remainingAmount <= 0 && amount > 0) return PurchasePaymentStatus.paid;
+    if (paidAmount > 0) return PurchasePaymentStatus.partial;
+    return PurchasePaymentStatus.unpaid;
+  }
+
+  String get initial => supplier.trim().isNotEmpty ? supplier.trim()[0] : 'م';
+  String get formattedAmount => '${amount.toStringAsFixed(0)} ر.ي';
+  String get formattedPaid => '${paidAmount.toStringAsFixed(0)} ر.ي';
+  String get formattedRemaining => '${remainingAmount.toStringAsFixed(0)} ر.ي';
+}
+
+class PurchaseStore extends ChangeNotifier {
+  static final PurchaseStore instance = PurchaseStore._internal();
+  PurchaseStore._internal();
+
+  final List<PurchaseItem> _purchases = [];
+
+  List<PurchaseItem> get purchases => List.unmodifiable(_purchases);
+
+  double get totalPurchases =>
+      _purchases.fold(0, (sum, item) => sum + item.amount);
+
+  double get totalPaid =>
+      _purchases.fold(0, (sum, item) => sum + item.paidAmount);
+
+  double get totalRemaining =>
+      _purchases.fold(0, (sum, item) => sum + item.remainingAmount);
+
+  Future<void> loadFromDb() async {
+    final rows = await DaftariDatabase.instance.db.query(
+      'purchases',
+      orderBy: 'rowid DESC',
+    );
+    _purchases
+      ..clear()
+      ..addAll(
+        rows.map(
+          (r) => PurchaseItem(
+            id: r['id'] as String,
+            supplier: r['supplier'] as String,
+            branch: (r['branch'] as String?) ?? '',
+            date: r['date'] as String,
+            amount: (r['amount'] as num).toDouble(),
+            paidAmount: (r['paid_amount'] as num).toDouble(),
+            notes: (r['notes'] as String?) ?? '',
+          ),
+        ),
+      );
+    notifyListeners();
+  }
+
+  Future<void> addPurchase(PurchaseItem item) async {
+    await DaftariDatabase.instance.db.insert(
+      'purchases',
+      {
+        'id': item.id,
+        'supplier': item.supplier,
+        'branch': item.branch,
+        'date': item.date,
+        'amount': item.amount,
+        'paid_amount': item.paidAmount,
+        'notes': item.notes,
+      },
+      conflictAlgorithm: ConflictAlgorithm.replace,
+    );
+    _purchases.removeWhere((e) => e.id == item.id);
+    _purchases.insert(0, item);
+    notifyListeners();
+  }
+
+  Future<void> addPayment(String id, double payment) async {
+    final idx = _purchases.indexWhere((e) => e.id == id);
+    if (idx == -1) return;
+    final item = _purchases[idx];
+    item.paidAmount = (item.paidAmount + payment).clamp(0, item.amount);
+    await DaftariDatabase.instance.db.update(
+      'purchases',
+      {'paid_amount': item.paidAmount},
+      where: 'id = ?',
+      whereArgs: [id],
+    );
+    notifyListeners();
+  }
+
+  Future<void> deletePurchase(String id) async {
+    await DaftariDatabase.instance.db.delete(
+      'purchases',
+      where: 'id = ?',
+      whereArgs: [id],
+    );
+    _purchases.removeWhere((e) => e.id == id);
+    notifyListeners();
+  }
+}
+
+// ============================================================================
+// نماذج المخازن
+// ============================================================================
 class WarehouseItem {
   final String id;
   final String name;
@@ -69,7 +320,262 @@ class WarehouseItem {
   });
 }
 
-// مخزن بيانات مركزي للفواتير
+// ============================================================================
+// نماذج الصندوق والحسابات البنكية
+// ============================================================================
+enum CashAccountType { cash, bank }
+
+enum CashTxType { incoming, outgoing, bankDeposit, transfer }
+
+class CashAccount {
+  final String id;
+  final String name;
+  final String branch;
+  final CashAccountType type;
+  final String maskedNumber;
+  double balance;
+  bool isActive;
+
+  CashAccount({
+    required this.id,
+    required this.name,
+    required this.branch,
+    required this.type,
+    this.maskedNumber = '',
+    required this.balance,
+    this.isActive = true,
+  });
+}
+
+class CashTransaction {
+  final String id;
+  final String title;
+  final String accountName;
+  final String branch;
+  final String timeLabel;
+  final double amount;
+  final CashTxType type;
+
+  CashTransaction({
+    required this.id,
+    required this.title,
+    required this.accountName,
+    required this.branch,
+    required this.timeLabel,
+    required this.amount,
+    required this.type,
+  });
+}
+
+class CashboxStore extends ChangeNotifier {
+  static final CashboxStore instance = CashboxStore._internal();
+  CashboxStore._internal();
+
+  final List<CashAccount> _accounts = [];
+  final List<CashTransaction> _transactions = [];
+
+  List<CashAccount> get accounts => List.unmodifiable(_accounts);
+  List<CashTransaction> get transactions => List.unmodifiable(_transactions);
+
+  List<CashAccount> get cashAccounts =>
+      _accounts.where((a) => a.type == CashAccountType.cash).toList();
+
+  List<CashAccount> get bankAccounts =>
+      _accounts.where((a) => a.type == CashAccountType.bank).toList();
+
+  double totalCash([String? branch]) => _accounts
+      .where((a) =>
+          a.type == CashAccountType.cash &&
+          (branch == null || a.branch == branch))
+      .fold(0, (sum, a) => sum + a.balance);
+
+  double totalBank([String? branch]) => _accounts
+      .where((a) =>
+          a.type == CashAccountType.bank &&
+          (branch == null || a.branch == branch))
+      .fold(0, (sum, a) => sum + a.balance);
+
+  double incomingSum([String? branch]) => _transactions
+      .where((t) =>
+          t.type == CashTxType.incoming &&
+          (branch == null || t.branch == branch))
+      .fold(0, (sum, t) => sum + t.amount);
+
+  double outgoingSum([String? branch]) => _transactions
+      .where((t) =>
+          t.type == CashTxType.outgoing &&
+          (branch == null || t.branch == branch))
+      .fold(0, (sum, t) => sum + t.amount);
+
+  double bankDepositSum([String? branch]) => _transactions
+      .where((t) =>
+          t.type == CashTxType.bankDeposit &&
+          (branch == null || t.branch == branch))
+      .fold(0, (sum, t) => sum + t.amount);
+
+  Future<void> loadFromDb() async {
+    final db = DaftariDatabase.instance.db;
+    final accRows = await db.query('cash_accounts', orderBy: 'rowid DESC');
+    final txRows = await db.query('cash_transactions', orderBy: 'rowid DESC');
+
+    _accounts
+      ..clear()
+      ..addAll(
+        accRows.map(
+          (r) => CashAccount(
+            id: r['id'] as String,
+            name: r['name'] as String,
+            branch: (r['branch'] as String?) ?? '',
+            type: (r['type'] as String) == 'bank'
+                ? CashAccountType.bank
+                : CashAccountType.cash,
+            maskedNumber: (r['masked_number'] as String?) ?? '',
+            balance: (r['balance'] as num).toDouble(),
+            isActive: ((r['is_active'] as int?) ?? 1) == 1,
+          ),
+        ),
+      );
+
+    _transactions
+      ..clear()
+      ..addAll(
+        txRows.map(
+          (r) => CashTransaction(
+            id: r['id'] as String,
+            title: r['title'] as String,
+            accountName: r['account_name'] as String,
+            branch: (r['branch'] as String?) ?? '',
+            timeLabel: r['time_label'] as String,
+            amount: (r['amount'] as num).toDouble(),
+            type: _txTypeFromDb(r['type'] as String),
+          ),
+        ),
+      );
+
+    notifyListeners();
+  }
+
+  Future<void> addAccount(CashAccount account) async {
+    await DaftariDatabase.instance.db.insert(
+      'cash_accounts',
+      {
+        'id': account.id,
+        'name': account.name,
+        'branch': account.branch,
+        'type': account.type == CashAccountType.bank ? 'bank' : 'cash',
+        'masked_number': account.maskedNumber,
+        'balance': account.balance,
+        'is_active': account.isActive ? 1 : 0,
+      },
+      conflictAlgorithm: ConflictAlgorithm.replace,
+    );
+    _accounts.removeWhere((a) => a.id == account.id);
+    _accounts.insert(0, account);
+    notifyListeners();
+  }
+
+  Future<void> recordTransaction({
+    required String accountId,
+    required CashTxType type,
+    required double amount,
+    required String title,
+    String? targetAccountId,
+  }) async {
+    final idx = _accounts.indexWhere((a) => a.id == accountId);
+    if (idx == -1 || amount <= 0) return;
+
+    final source = _accounts[idx];
+    final now = TimeOfDay.now();
+    final timeStr =
+        '${now.hour.toString().padLeft(2, '0')}:${now.minute.toString().padLeft(2, '0')}';
+
+    CashAccount? target;
+    if (type == CashTxType.incoming) {
+      source.balance += amount;
+    } else if (type == CashTxType.outgoing) {
+      source.balance = (source.balance - amount).clamp(0, double.infinity);
+    } else if (type == CashTxType.bankDeposit || type == CashTxType.transfer) {
+      source.balance = (source.balance - amount).clamp(0, double.infinity);
+      if (targetAccountId != null) {
+        final tIdx = _accounts.indexWhere((a) => a.id == targetAccountId);
+        if (tIdx != -1) {
+          target = _accounts[tIdx];
+          target.balance += amount;
+        }
+      }
+    }
+
+    final tx = CashTransaction(
+      id: 'TX-${DateTime.now().microsecondsSinceEpoch}',
+      title: title.trim().isEmpty ? _defaultTxTitle(type) : title.trim(),
+      accountName: source.name,
+      branch: source.branch,
+      timeLabel: timeStr,
+      amount: amount,
+      type: type,
+    );
+
+    final db = DaftariDatabase.instance.db;
+    await db.transaction((txn) async {
+      await txn.update(
+        'cash_accounts',
+        {'balance': source.balance},
+        where: 'id = ?',
+        whereArgs: [source.id],
+      );
+      if (target != null) {
+        await txn.update(
+          'cash_accounts',
+          {'balance': target.balance},
+          where: 'id = ?',
+          whereArgs: [target.id],
+        );
+      }
+      await txn.insert('cash_transactions', {
+        'id': tx.id,
+        'title': tx.title,
+        'account_name': tx.accountName,
+        'branch': tx.branch,
+        'time_label': tx.timeLabel,
+        'amount': tx.amount,
+        'type': tx.type.name,
+      });
+    });
+
+    _transactions.insert(0, tx);
+    notifyListeners();
+  }
+
+  CashTxType _txTypeFromDb(String raw) {
+    switch (raw) {
+      case 'incoming':
+        return CashTxType.incoming;
+      case 'outgoing':
+        return CashTxType.outgoing;
+      case 'bankDeposit':
+        return CashTxType.bankDeposit;
+      default:
+        return CashTxType.transfer;
+    }
+  }
+
+  String _defaultTxTitle(CashTxType type) {
+    switch (type) {
+      case CashTxType.incoming:
+        return 'نقد وارد';
+      case CashTxType.outgoing:
+        return 'نقد منصرف';
+      case CashTxType.bankDeposit:
+        return 'إيداع بنكي';
+      case CashTxType.transfer:
+        return 'تحويل بين الحسابات';
+    }
+  }
+}
+
+// ============================================================================
+// مخازن البيانات المركزية المرتبطة بـ SQLite (بدون بيانات وهمية)
+// ============================================================================
 class InvoiceStore extends ChangeNotifier {
   static final InvoiceStore instance = InvoiceStore._internal();
   InvoiceStore._internal();
@@ -80,72 +586,220 @@ class InvoiceStore extends ChangeNotifier {
 
   double get totalSales => _invoices.fold(0, (sum, item) => sum + item.amount);
 
-  void addInvoice(InvoiceItem invoice) {
+  double get totalPaid => _invoices.fold(0, (sum, item) => sum + item.paidAmount);
+
+  double get profitMarginPercent {
+    final sales = totalSales;
+    if (sales <= 0) return 0;
+    return (totalPaid / sales) * 100;
+  }
+
+  String get topCustomer {
+    if (_invoices.isEmpty) return '-';
+    final Map<String, double> totals = {};
+    for (final inv in _invoices) {
+      totals[inv.customer] = (totals[inv.customer] ?? 0) + inv.amount;
+    }
+    var best = totals.entries.first;
+    for (final e in totals.entries) {
+      if (e.value > best.value) best = e;
+    }
+    return best.key;
+  }
+
+  String get topProduct {
+    if (_invoices.isEmpty) return '-';
+    final Map<String, int> counts = {};
+    for (final inv in _invoices) {
+      for (final line in inv.items) {
+        counts[line.name] = (counts[line.name] ?? 0) + line.quantity;
+      }
+    }
+    if (counts.isEmpty) return '-';
+    var best = counts.entries.first;
+    for (final e in counts.entries) {
+      if (e.value > best.value) best = e;
+    }
+    return best.key;
+  }
+
+  Future<void> loadFromDb() async {
+    final db = DaftariDatabase.instance.db;
+    final invRows = await db.query('invoices', orderBy: 'rowid DESC');
+    final itemRows = await db.query('invoice_items');
+
+    final Map<String, List<InvoiceLineItem>> itemsByInv = {};
+    for (final r in itemRows) {
+      final invId = r['invoice_id'] as String;
+      itemsByInv.putIfAbsent(invId, () => []).add(
+            InvoiceLineItem(
+              name: r['name'] as String,
+              quantity: (r['quantity'] as num).toInt(),
+              price: (r['price'] as num).toDouble(),
+            ),
+          );
+    }
+
+    _invoices
+      ..clear()
+      ..addAll(
+        invRows.map(
+          (r) => InvoiceItem(
+            id: r['id'] as String,
+            customer: r['customer'] as String,
+            salesRep: (r['sales_rep'] as String?) ?? '',
+            branch: (r['branch'] as String?) ?? '',
+            date: r['date'] as String,
+            amount: (r['amount'] as num).toDouble(),
+            paidAmount: (r['paid_amount'] as num).toDouble(),
+            discount: (r['discount'] as num?)?.toDouble() ?? 0,
+            notes: (r['notes'] as String?) ?? '',
+            items: itemsByInv[r['id'] as String] ?? const [],
+            status: _statusFromDb(r['status'] as String),
+          ),
+        ),
+      );
+    notifyListeners();
+  }
+
+  InvoicePaymentStatus _statusFromDb(String raw) {
+    switch (raw) {
+      case 'paid':
+        return InvoicePaymentStatus.paid;
+      case 'partial':
+        return InvoicePaymentStatus.partial;
+      default:
+        return InvoicePaymentStatus.overdue;
+    }
+  }
+
+  List<InvoiceItem> search(String query) {
+    final q = query.trim().toLowerCase();
+    if (q.isEmpty) return invoices;
+    return _invoices
+        .where(
+          (item) =>
+              item.customer.toLowerCase().contains(q) ||
+              item.id.toLowerCase().contains(q) ||
+              item.salesRep.toLowerCase().contains(q) ||
+              item.branch.toLowerCase().contains(q) ||
+              item.date.toLowerCase().contains(q) ||
+              item.notes.toLowerCase().contains(q) ||
+              item.items.any((line) => line.name.toLowerCase().contains(q)),
+        )
+        .toList();
+  }
+
+  Future<void> addInvoice(InvoiceItem invoice) async {
+    final db = DaftariDatabase.instance.db;
+    await db.transaction((txn) async {
+      await txn.insert(
+        'invoices',
+        {
+          'id': invoice.id,
+          'customer': invoice.customer,
+          'sales_rep': invoice.salesRep,
+          'branch': invoice.branch,
+          'date': invoice.date,
+          'amount': invoice.amount,
+          'paid_amount': invoice.paidAmount,
+          'discount': invoice.discount,
+          'notes': invoice.notes,
+          'status': invoice.status.name,
+        },
+        conflictAlgorithm: ConflictAlgorithm.replace,
+      );
+      await txn.delete(
+        'invoice_items',
+        where: 'invoice_id = ?',
+        whereArgs: [invoice.id],
+      );
+      for (final line in invoice.items) {
+        await txn.insert('invoice_items', {
+          'invoice_id': invoice.id,
+          'name': line.name,
+          'quantity': line.quantity,
+          'price': line.price,
+        });
+      }
+    });
+    _invoices.removeWhere((e) => e.id == invoice.id);
     _invoices.insert(0, invoice);
     notifyListeners();
   }
 
-  void togglePaidStatus(String id) {
+  Future<void> togglePaidStatus(String id) async {
     final index = _invoices.indexWhere((e) => e.id == id);
-    if (index != -1) {
-      _invoices[index].isPaid = !_invoices[index].isPaid;
-      notifyListeners();
-    }
+    if (index == -1) return;
+    final inv = _invoices[index];
+    inv.status = inv.status == InvoicePaymentStatus.paid
+        ? InvoicePaymentStatus.overdue
+        : InvoicePaymentStatus.paid;
+    await DaftariDatabase.instance.db.update(
+      'invoices',
+      {'status': inv.status.name},
+      where: 'id = ?',
+      whereArgs: [id],
+    );
+    notifyListeners();
   }
 
-  void deleteInvoice(String id) {
+  Future<void> markSelectedAsPaid() async {
+    final db = DaftariDatabase.instance.db;
+    await db.transaction((txn) async {
+      for (final inv in _invoices) {
+        if (inv.selected) {
+          inv.status = InvoicePaymentStatus.paid;
+          inv.selected = false;
+          await txn.update(
+            'invoices',
+            {'status': InvoicePaymentStatus.paid.name},
+            where: 'id = ?',
+            whereArgs: [inv.id],
+          );
+        }
+      }
+    });
+    notifyListeners();
+  }
+
+  Future<void> deleteSelected() async {
+    final selectedIds =
+        _invoices.where((inv) => inv.selected).map((e) => e.id).toList();
+    if (selectedIds.isEmpty) return;
+    final db = DaftariDatabase.instance.db;
+    await db.transaction((txn) async {
+      for (final id in selectedIds) {
+        await txn.delete('invoices', where: 'id = ?', whereArgs: [id]);
+      }
+    });
+    _invoices.removeWhere((inv) => selectedIds.contains(inv.id));
+    notifyListeners();
+  }
+
+  void setAllSelected(List<InvoiceItem> target, bool value) {
+    for (final inv in target) {
+      inv.selected = value;
+    }
+    notifyListeners();
+  }
+
+  Future<void> deleteInvoice(String id) async {
+    await DaftariDatabase.instance.db.delete(
+      'invoices',
+      where: 'id = ?',
+      whereArgs: [id],
+    );
     _invoices.removeWhere((e) => e.id == id);
     notifyListeners();
   }
 }
 
-// مخزن بيانات مركزي للمخازن والحركات المخزنية
 class WarehouseStore extends ChangeNotifier {
   static final WarehouseStore instance = WarehouseStore._internal();
   WarehouseStore._internal();
 
-  final List<WarehouseItem> _warehouses = [
-    WarehouseItem(
-      id: 'WH-1',
-      name: 'المخزن الرئيسي',
-      location: 'صنعاء - المنطقة الصناعية',
-      itemsCount: 2450,
-      value: 1284500,
-      isAvailable: true,
-      accentColor: const Color(0xFF0B6FE0),
-      icon: Icons.warehouse_rounded,
-    ),
-    WarehouseItem(
-      id: 'WH-2',
-      name: 'مخزن المواد الخام',
-      location: 'عدن - المنطقة الحرة',
-      itemsCount: 1820,
-      value: 856300,
-      isAvailable: true,
-      accentColor: const Color(0xFF16A34A),
-      icon: Icons.inventory_2_rounded,
-    ),
-    WarehouseItem(
-      id: 'WH-3',
-      name: 'مخزن المنتجات التامة',
-      location: 'تعز - الحوبان',
-      itemsCount: 3120,
-      value: 2150750,
-      isAvailable: true,
-      accentColor: const Color(0xFFF59E0B),
-      icon: Icons.storefront_rounded,
-    ),
-    WarehouseItem(
-      id: 'WH-4',
-      name: 'مخزن قطع الغيار',
-      location: 'الحديدة - شارع الميناء',
-      itemsCount: 980,
-      value: 320400,
-      isAvailable: false,
-      accentColor: const Color(0xFF7C3AED),
-      icon: Icons.settings_suggest_rounded,
-    ),
-  ];
+  final List<WarehouseItem> _warehouses = [];
 
   List<WarehouseItem> get warehouses => List.unmodifiable(_warehouses);
 
@@ -153,26 +807,67 @@ class WarehouseStore extends ChangeNotifier {
 
   double get totalValue => _warehouses.fold(0, (sum, w) => sum + w.value);
 
-  void addWarehouse(WarehouseItem item) {
+  Future<void> loadFromDb() async {
+    final rows = await DaftariDatabase.instance.db.query(
+      'warehouses',
+      orderBy: 'rowid DESC',
+    );
+    _warehouses
+      ..clear()
+      ..addAll(
+        rows.map(
+          (r) => WarehouseItem(
+            id: r['id'] as String,
+            name: r['name'] as String,
+            location: (r['location'] as String?) ?? '',
+            itemsCount: (r['items_count'] as num?)?.toInt() ?? 0,
+            value: (r['value'] as num?)?.toDouble() ?? 0,
+            isAvailable: ((r['is_available'] as int?) ?? 1) == 1,
+          ),
+        ),
+      );
+    notifyListeners();
+  }
+
+  Future<void> addWarehouse(WarehouseItem item) async {
+    await DaftariDatabase.instance.db.insert(
+      'warehouses',
+      {
+        'id': item.id,
+        'name': item.name,
+        'location': item.location,
+        'items_count': item.itemsCount,
+        'value': item.value,
+        'is_available': item.isAvailable ? 1 : 0,
+      },
+      conflictAlgorithm: ConflictAlgorithm.replace,
+    );
+    _warehouses.removeWhere((w) => w.id == item.id);
     _warehouses.insert(0, item);
     notifyListeners();
   }
 
-  void toggleAvailability(String id) {
+  Future<void> toggleAvailability(String id) async {
     final idx = _warehouses.indexWhere((w) => w.id == id);
-    if (idx != -1) {
-      _warehouses[idx].isAvailable = !_warehouses[idx].isAvailable;
-      notifyListeners();
-    }
+    if (idx == -1) return;
+    final w = _warehouses[idx];
+    w.isAvailable = !w.isAvailable;
+    await DaftariDatabase.instance.db.update(
+      'warehouses',
+      {'is_available': w.isAvailable ? 1 : 0},
+      where: 'id = ?',
+      whereArgs: [id],
+    );
+    notifyListeners();
   }
 
-  void applyMovement({
+  Future<void> applyMovement({
     required String warehouseId,
     required String type,
     required int qtyDelta,
     required double valueDelta,
     String? targetWarehouseId,
-  }) {
+  }) async {
     final idx = _warehouses.indexWhere((w) => w.id == warehouseId);
     if (idx == -1) return;
 
@@ -188,18 +883,41 @@ class WarehouseStore extends ChangeNotifier {
       source.value = valueDelta.clamp(0, double.infinity);
     }
 
+    WarehouseItem? target;
     if (type == 'تحويل مخزني' && targetWarehouseId != null) {
       final tIdx = _warehouses.indexWhere((w) => w.id == targetWarehouseId);
       if (tIdx != -1) {
-        _warehouses[tIdx].itemsCount += qtyDelta;
-        _warehouses[tIdx].value += valueDelta;
+        target = _warehouses[tIdx];
+        target.itemsCount += qtyDelta;
+        target.value += valueDelta;
       }
     }
+
+    final db = DaftariDatabase.instance.db;
+    await db.transaction((txn) async {
+      await txn.update(
+        'warehouses',
+        {'items_count': source.itemsCount, 'value': source.value},
+        where: 'id = ?',
+        whereArgs: [source.id],
+      );
+      if (target != null) {
+        await txn.update(
+          'warehouses',
+          {'items_count': target.itemsCount, 'value': target.value},
+          where: 'id = ?',
+          whereArgs: [target.id],
+        );
+      }
+    });
 
     notifyListeners();
   }
 }
 
+// ============================================================================
+// التطبيق الرئيسي والصفحة الرئيسية
+// ============================================================================
 class DaftariApp extends StatelessWidget {
   const DaftariApp({super.key});
 
@@ -236,11 +954,13 @@ class _HomePageState extends State<HomePage> {
   void initState() {
     super.initState();
     InvoiceStore.instance.addListener(_onStoreChanged);
+    PurchaseStore.instance.addListener(_onStoreChanged);
   }
 
   @override
   void dispose() {
     InvoiceStore.instance.removeListener(_onStoreChanged);
+    PurchaseStore.instance.removeListener(_onStoreChanged);
     super.dispose();
   }
 
@@ -249,10 +969,7 @@ class _HomePageState extends State<HomePage> {
   }
 
   void _openPage(Widget page) {
-    Navigator.push(
-      context,
-      MaterialPageRoute(builder: (_) => page),
-    );
+    Navigator.push(context, MaterialPageRoute(builder: (_) => page));
   }
 
   @override
@@ -265,7 +982,6 @@ class _HomePageState extends State<HomePage> {
       body: SingleChildScrollView(
         child: Column(
           children: [
-            // الهيدر
             Container(
               padding: const EdgeInsets.fromLTRB(16, 48, 16, 22),
               decoration: const BoxDecoration(
@@ -288,11 +1004,7 @@ class _HomePageState extends State<HomePage> {
                   const SizedBox(width: 10),
                   const Text(
                     'دفتري ERP',
-                    style: TextStyle(
-                      color: Colors.white,
-                      fontSize: 24,
-                      fontWeight: FontWeight.bold,
-                    ),
+                    style: TextStyle(color: Colors.white, fontSize: 24, fontWeight: FontWeight.bold),
                   ),
                   const Spacer(),
                   InkWell(
@@ -313,14 +1025,9 @@ class _HomePageState extends State<HomePage> {
                                 color: Color(0xFFEF4444),
                                 shape: BoxShape.circle,
                               ),
-                              child: const Text(
-                                '3',
-                                style: TextStyle(
-                                  color: Colors.white,
-                                  fontSize: 10,
-                                  fontWeight: FontWeight.bold,
-                                  height: 1,
-                                ),
+                              child: Text(
+                                '${store.invoices.length + PurchaseStore.instance.purchases.length}',
+                                style: const TextStyle(color: Colors.white, fontSize: 10, fontWeight: FontWeight.bold, height: 1),
                               ),
                             ),
                           ),
@@ -342,8 +1049,6 @@ class _HomePageState extends State<HomePage> {
               ),
             ),
             const SizedBox(height: 16),
-
-            // شريط البحث
             Padding(
               padding: const EdgeInsets.symmetric(horizontal: 16),
               child: Container(
@@ -351,21 +1056,12 @@ class _HomePageState extends State<HomePage> {
                 decoration: BoxDecoration(
                   color: Colors.white,
                   borderRadius: BorderRadius.circular(14),
-                  boxShadow: [
-                    BoxShadow(
-                      color: Colors.black.withValues(alpha: 0.03),
-                      blurRadius: 10,
-                      offset: const Offset(0, 3),
-                    ),
-                  ],
                 ),
                 child: TextField(
                   textInputAction: TextInputAction.search,
                   onSubmitted: (value) {
                     final q = value.trim();
-                    if (q.isNotEmpty) {
-                      _openPage(SearchResultsPage(query: q));
-                    }
+                    if (q.isNotEmpty) _openPage(SearchResultsPage(query: q));
                   },
                   decoration: const InputDecoration(
                     border: InputBorder.none,
@@ -377,238 +1073,109 @@ class _HomePageState extends State<HomePage> {
               ),
             ),
             const SizedBox(height: 16),
-
-            // الصف الأول - 3 كروت
             Padding(
               padding: const EdgeInsets.symmetric(horizontal: 16),
               child: Row(
                 children: [
-                  _bigButton(
-                    'المشتريات',
-                    Icons.inventory_2_rounded,
-                    const Color(0xFFF59E0B),
-                    onTap: () => _openPage(const PurchasesPage()),
-                  ),
+                  _bigButton('المشتريات', Icons.inventory_2_rounded, const Color(0xFFF59E0B), onTap: () => _openPage(const PurchasesPage())),
                   const SizedBox(width: 12),
-                  _bigButton(
-                    'المخازن',
-                    Icons.warehouse_rounded,
-                    const Color(0xFF7C3AED),
-                    onTap: () => _openPage(const WarehousesPage()),
-                  ),
+                  _bigButton('المخازن', Icons.warehouse_rounded, const Color(0xFF7C3AED), onTap: () => _openPage(const WarehousesPage())),
                   const SizedBox(width: 12),
-                  _bigButton(
-                    'المبيعات',
-                    Icons.shopping_cart_rounded,
-                    const Color(0xFF0B6FE0),
-                    onTap: () => _openPage(const SalesPage()),
-                  ),
+                  _bigButton('المبيعات', Icons.shopping_cart_rounded, const Color(0xFF0B6FE0), onTap: () => _openPage(const SalesPage())),
                 ],
               ),
             ),
             const SizedBox(height: 12),
-
-            // الصف الثاني - كرتين
             Padding(
               padding: const EdgeInsets.symmetric(horizontal: 16),
               child: Row(
                 children: [
-                  _bigButton(
-                    'الصندوق',
-                    Icons.account_balance_wallet_rounded,
-                    const Color(0xFF16A34A),
-                    onTap: () => _openPage(const CashboxPage()),
-                  ),
+                  _bigButton('الصندوق', Icons.account_balance_wallet_rounded, const Color(0xFF16A34A), onTap: () => _openPage(const CashboxPage())),
                   const SizedBox(width: 12),
-                  _bigButton(
-                    'الحسابات',
-                    Icons.calculate_rounded,
-                    const Color(0xFF0B3B6E),
-                    onTap: () => _openPage(const AccountsPage()),
-                  ),
+                  _bigButton('الحسابات', Icons.calculate_rounded, const Color(0xFF0B3B6E), onTap: () => _openPage(const AccountsPage())),
                   const SizedBox(width: 12),
                   const Expanded(child: SizedBox()),
                 ],
               ),
             ),
             const SizedBox(height: 18),
-
-            // الأزرار الصغيرة
             Padding(
               padding: const EdgeInsets.symmetric(horizontal: 16),
               child: Row(
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
-                  _smallButton(
-                    'قيد يومي',
-                    Icons.receipt_long_rounded,
-                    const Color(0xFF7C3AED),
-                    onTap: () => _openPage(const DailyJournalPage()),
-                  ),
-                  _smallButton(
-                    'فاتورة جديدة',
-                    Icons.add_circle_rounded,
-                    const Color(0xFF0B6FE0),
-                    onTap: () => _openPage(const NewInvoicePage()),
-                  ),
-                  _smallButton(
-                    'سند قبض',
-                    Icons.receipt_rounded,
-                    const Color(0xFF16A34A),
-                    onTap: () => _openPage(const ReceiptVoucherPage()),
-                  ),
-                  _smallButton(
-                    'عرض سعر',
-                    Icons.description_rounded,
-                    const Color(0xFFF59E0B),
-                    onTap: () => _openPage(const QuotationPage()),
-                  ),
-                  _smallButton(
-                    'كشف حساب',
-                    Icons.account_balance_rounded,
-                    const Color(0xFF0B3B6E),
-                    onTap: () => _openPage(const AccountStatementPage()),
-                  ),
+                  _smallButton('قيد يومي', Icons.receipt_long_rounded, const Color(0xFF7C3AED), onTap: () => _openPage(const DailyJournalPage())),
+                  _smallButton('فاتورة جديدة', Icons.add_circle_rounded, const Color(0xFF0B6FE0), onTap: () => _openPage(const NewInvoicePage())),
+                  _smallButton('سند قبض', Icons.receipt_rounded, const Color(0xFF16A34A), onTap: () => _openPage(const ReceiptVoucherPage())),
+                  _smallButton('عرض سعر', Icons.description_rounded, const Color(0xFFF59E0B), onTap: () => _openPage(const QuotationPage())),
+                  _smallButton('كشف حساب', Icons.account_balance_rounded, const Color(0xFF0B3B6E), onTap: () => _openPage(const AccountStatementPage())),
                 ],
               ),
             ),
             const SizedBox(height: 18),
-
-            // بطاقة إجمالي المبيعات
             Padding(
               padding: const EdgeInsets.symmetric(horizontal: 16),
               child: Container(
                 padding: const EdgeInsets.all(16),
-                decoration: BoxDecoration(
-                  color: Colors.white,
-                  borderRadius: BorderRadius.circular(20),
-                  boxShadow: [
-                    BoxShadow(
-                      color: Colors.black.withValues(alpha: 0.03),
-                      blurRadius: 10,
-                      offset: const Offset(0, 3),
-                    ),
-                  ],
-                ),
+                decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(20)),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
                     Row(
-                      crossAxisAlignment: CrossAxisAlignment.start,
                       mainAxisAlignment: MainAxisAlignment.spaceBetween,
                       children: [
                         Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
-                            const Text(
-                              'إجمالي المبيعات',
-                              style: TextStyle(
-                                fontSize: 15,
-                                fontWeight: FontWeight.w600,
-                                color: Color(0xFF334155),
-                              ),
-                            ),
+                            const Text('إجمالي المبيعات', style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600, color: Color(0xFF334155))),
                             const SizedBox(height: 4),
-                            Text(
-                              '${store.totalSales.toStringAsFixed(0)} ر.ي',
-                              style: const TextStyle(
-                                fontSize: 28,
-                                fontWeight: FontWeight.bold,
-                                color: Color(0xFF0F172A),
-                              ),
-                            ),
+                            Text('${store.totalSales.toStringAsFixed(0)} ر.ي', style: const TextStyle(fontSize: 28, fontWeight: FontWeight.bold, color: Color(0xFF0F172A))),
                           ],
                         ),
                         Container(
                           padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-                          decoration: BoxDecoration(
-                            color: const Color(0xFFDCFCE7),
-                            borderRadius: BorderRadius.circular(20),
-                          ),
-                          child: const Text(
-                            '▲ +12.5%',
-                            textDirection: TextDirection.ltr,
-                            style: TextStyle(
-                              color: Color(0xFF16A34A),
-                              fontWeight: FontWeight.bold,
-                              fontSize: 13,
-                            ),
-                          ),
+                          decoration: BoxDecoration(color: const Color(0xFFDCFCE7), borderRadius: BorderRadius.circular(20)),
+                          child: Text('${store.invoices.length} فاتورة', style: const TextStyle(color: Color(0xFF16A34A), fontWeight: FontWeight.bold, fontSize: 12)),
                         ),
                       ],
                     ),
                     const SizedBox(height: 14),
-                    const SizedBox(
-                      height: 76,
-                      width: double.infinity,
-                      child: CustomPaint(painter: _ChartPainter(isDarkBackground: false)),
-                    ),
+                    const SizedBox(height: 76, width: double.infinity, child: CustomPaint(painter: _ChartPainter(isDarkBackground: false))),
                   ],
                 ),
               ),
             ),
             const SizedBox(height: 18),
-
-            // أحدث الفواتير
             Padding(
               padding: const EdgeInsets.symmetric(horizontal: 16),
               child: Row(
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
-                  const Text(
-                    'أحدث الفواتير',
-                    style: TextStyle(
-                      fontSize: 18,
-                      fontWeight: FontWeight.bold,
-                      color: Color(0xFF0F172A),
-                    ),
-                  ),
+                  const Text('أحدث الفواتير', style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold, color: Color(0xFF0F172A))),
                   InkWell(
                     onTap: () => _openPage(const InvoicesPage()),
-                    child: const Text(
-                      'عرض الكل ←',
-                      style: TextStyle(
-                        color: Color(0xFF0B6FE0),
-                        fontWeight: FontWeight.bold,
-                        fontSize: 14,
-                      ),
-                    ),
+                    child: const Text('عرض الكل ←', style: TextStyle(color: Color(0xFF0B6FE0), fontWeight: FontWeight.bold, fontSize: 14)),
                   ),
                 ],
               ),
             ),
             const SizedBox(height: 8),
-
             if (latestInvoices.isEmpty)
               Container(
                 margin: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
                 padding: const EdgeInsets.all(20),
-                decoration: BoxDecoration(
-                  color: Colors.white,
-                  borderRadius: BorderRadius.circular(16),
-                ),
+                decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(16)),
                 child: Column(
                   children: [
                     const Icon(Icons.receipt_long_rounded, size: 40, color: Color(0xFF94A3B8)),
                     const SizedBox(height: 8),
-                    const Text(
-                      'لا توجد فواتير بعد',
-                      style: TextStyle(fontSize: 15, fontWeight: FontWeight.bold, color: Color(0xFF334155)),
-                    ),
-                    const SizedBox(height: 4),
-                    const Text(
-                      'اضغط على "فاتورة جديدة" لإضافة أول فاتورة',
-                      style: TextStyle(fontSize: 12, color: Colors.grey),
-                    ),
+                    const Text('لا توجد فواتير بعد', style: TextStyle(fontSize: 15, fontWeight: FontWeight.bold, color: Color(0xFF334155))),
                     const SizedBox(height: 12),
                     ElevatedButton.icon(
                       onPressed: () => _openPage(const NewInvoicePage()),
                       icon: const Icon(Icons.add),
                       label: const Text('إضافة فاتورة'),
-                      style: ElevatedButton.styleFrom(
-                        backgroundColor: const Color(0xFF0B6FE0),
-                        foregroundColor: Colors.white,
-                      ),
+                      style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF0B6FE0), foregroundColor: Colors.white),
                     ),
                   ],
                 ),
@@ -631,16 +1198,11 @@ class _HomePageState extends State<HomePage> {
         backgroundColor: Colors.white,
         selectedItemColor: const Color(0xFF0B3B6E),
         unselectedItemColor: const Color(0xFF9CA3AF),
-        selectedLabelStyle: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold),
-        unselectedLabelStyle: const TextStyle(fontSize: 11),
         type: BottomNavigationBarType.fixed,
         items: const [
           BottomNavigationBarItem(icon: Icon(Icons.home_rounded), label: 'الرئيسية'),
           BottomNavigationBarItem(icon: Icon(Icons.receipt_long_rounded), label: 'الفواتير'),
-          BottomNavigationBarItem(
-            icon: Icon(Icons.add_circle_rounded, size: 42, color: Color(0xFF0B6FE0)),
-            label: 'إضافة',
-          ),
+          BottomNavigationBarItem(icon: Icon(Icons.add_circle_rounded, size: 42, color: Color(0xFF0B6FE0)), label: 'إضافة'),
           BottomNavigationBarItem(icon: Icon(Icons.bar_chart_rounded), label: 'التقارير'),
           BottomNavigationBarItem(icon: Icon(Icons.settings_rounded), label: 'الإعدادات'),
         ],
@@ -648,45 +1210,22 @@ class _HomePageState extends State<HomePage> {
     );
   }
 
-  Widget _bigButton(
-    String title,
-    IconData icon,
-    Color color, {
-    VoidCallback? onTap,
-  }) {
+  Widget _bigButton(String title, IconData icon, Color color, {VoidCallback? onTap}) {
     return Expanded(
       child: Material(
         color: Colors.white,
         borderRadius: BorderRadius.circular(18),
-        elevation: 0,
         child: InkWell(
           borderRadius: BorderRadius.circular(18),
           onTap: onTap,
-          child: Container(
+          child: SizedBox(
             height: 112,
-            decoration: BoxDecoration(
-              borderRadius: BorderRadius.circular(18),
-              boxShadow: [
-                BoxShadow(
-                  color: Colors.black.withValues(alpha: 0.025),
-                  blurRadius: 8,
-                  offset: const Offset(0, 2),
-                ),
-              ],
-            ),
             child: Column(
               mainAxisAlignment: MainAxisAlignment.center,
               children: [
                 Icon(icon, size: 46, color: color),
                 const SizedBox(height: 8),
-                Text(
-                  title,
-                  style: const TextStyle(
-                    fontSize: 16,
-                    fontWeight: FontWeight.bold,
-                    color: Color(0xFF0F172A),
-                  ),
-                ),
+                Text(title, style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold, color: Color(0xFF0F172A))),
               ],
             ),
           ),
@@ -695,12 +1234,7 @@ class _HomePageState extends State<HomePage> {
     );
   }
 
-  Widget _smallButton(
-    String title,
-    IconData icon,
-    Color color, {
-    VoidCallback? onTap,
-  }) {
+  Widget _smallButton(String title, IconData icon, Color color, {VoidCallback? onTap}) {
     return InkWell(
       borderRadius: BorderRadius.circular(12),
       onTap: onTap,
@@ -709,132 +1243,91 @@ class _HomePageState extends State<HomePage> {
           Container(
             width: 50,
             height: 50,
-            decoration: BoxDecoration(
-              color: Colors.white,
-              borderRadius: BorderRadius.circular(14),
-              boxShadow: [
-                BoxShadow(
-                  color: Colors.black.withValues(alpha: 0.03),
-                  blurRadius: 6,
-                  offset: const Offset(0, 2),
-                ),
-              ],
-            ),
+            decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(14)),
             child: Icon(icon, color: color, size: 24),
           ),
           const SizedBox(height: 6),
-          Text(
-            title,
-            style: const TextStyle(
-              fontSize: 11,
-              fontWeight: FontWeight.w600,
-              color: Color(0xFF334155),
-            ),
-          ),
+          Text(title, style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: Color(0xFF334155))),
         ],
       ),
     );
   }
 
   Widget _invoiceCard(InvoiceItem inv) {
-    final statusColor = inv.isPaid ? const Color(0xFF16A34A) : const Color(0xFFF59E0B);
-    final statusText = inv.isPaid ? 'مدفوعة' : 'معلقة';
-
-    return Container(
+    final c = _statusColor(inv.status);
+    return Card(
+      color: Colors.white,
       margin: const EdgeInsets.symmetric(horizontal: 16, vertical: 5),
-      decoration: BoxDecoration(
-        color: Colors.white,
-        borderRadius: BorderRadius.circular(16),
-      ),
-      child: Material(
-        color: Colors.transparent,
-        borderRadius: BorderRadius.circular(16),
-        child: InkWell(
-          borderRadius: BorderRadius.circular(16),
-          onTap: () => _openPage(InvoiceDetailsPage(invoice: inv)),
-          child: Padding(
-            padding: const EdgeInsets.all(14),
-            child: Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-              children: [
-                Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      inv.customer,
-                      style: const TextStyle(
-                        fontWeight: FontWeight.bold,
-                        fontSize: 15,
-                        color: Color(0xFF0B3B6E),
-                      ),
-                    ),
-                    const SizedBox(height: 3),
-                    Text(
-                      inv.meta,
-                      style: const TextStyle(color: Colors.grey, fontSize: 12),
-                    ),
-                  ],
-                ),
-                Column(
-                  crossAxisAlignment: CrossAxisAlignment.end,
-                  children: [
-                    Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 3),
-                      decoration: BoxDecoration(
-                        color: statusColor.withValues(alpha: 0.14),
-                        borderRadius: BorderRadius.circular(20),
-                      ),
-                      child: Text(
-                        statusText,
-                        style: TextStyle(
-                          color: statusColor,
-                          fontWeight: FontWeight.bold,
-                          fontSize: 12,
-                        ),
-                      ),
-                    ),
-                    const SizedBox(height: 6),
-                    Text(
-                      inv.formattedAmount,
-                      style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 15),
-                    ),
-                  ],
-                ),
-              ],
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+      child: ListTile(
+        onTap: () => _openPage(InvoiceDetailsPage(invoice: inv)),
+        title: Text(inv.customer, style: const TextStyle(fontWeight: FontWeight.bold, color: Color(0xFF0B3B6E))),
+        subtitle: Text(inv.meta),
+        trailing: Column(
+          mainAxisAlignment: MainAxisAlignment.center,
+          crossAxisAlignment: CrossAxisAlignment.end,
+          children: [
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+              decoration: BoxDecoration(color: c.withValues(alpha: 0.14), borderRadius: BorderRadius.circular(12)),
+              child: Text(_statusText(inv.status), style: TextStyle(color: c, fontSize: 11, fontWeight: FontWeight.bold)),
             ),
-          ),
+            const SizedBox(height: 4),
+            Text(inv.formattedAmount, style: const TextStyle(fontWeight: FontWeight.bold)),
+          ],
         ),
       ),
     );
   }
 }
 
-// ============================================================================
-// صفحة المخازن
-// ============================================================================
-class WarehousesPage extends StatefulWidget {
-  const WarehousesPage({super.key});
-
-  @override
-  State<WarehousesPage> createState() => _WarehousesPageState();
+Color _statusColor(InvoicePaymentStatus s) {
+  switch (s) {
+    case InvoicePaymentStatus.paid:
+      return const Color(0xFF16A34A);
+    case InvoicePaymentStatus.partial:
+      return const Color(0xFFF59E0B);
+    case InvoicePaymentStatus.overdue:
+      return const Color(0xFFEF4444);
+  }
 }
 
-class _WarehousesPageState extends State<WarehousesPage> {
-  final TextEditingController _searchController = TextEditingController();
-  String _statusFilter = 'all'; // all | available | counting
-  bool _showAllWarehouses = false;
+String _statusText(InvoicePaymentStatus s) {
+  switch (s) {
+    case InvoicePaymentStatus.paid:
+      return 'مدفوعة';
+    case InvoicePaymentStatus.partial:
+      return 'جزئية';
+    case InvoicePaymentStatus.overdue:
+      return 'متأخرة';
+  }
+}
+
+// ============================================================================
+// صفحة الصندوق (مرتبطة بـ SQLite)
+// ============================================================================
+class CashboxPage extends StatefulWidget {
+  const CashboxPage({super.key});
+
+  @override
+  State<CashboxPage> createState() => _CashboxPageState();
+}
+
+class _CashboxPageState extends State<CashboxPage> {
+  String? _selectedBranch;
+  bool _showAllCash = false;
+  bool _showAllBanks = false;
   int _navIndex = 0;
 
   @override
   void initState() {
     super.initState();
-    WarehouseStore.instance.addListener(_onStoreChanged);
+    CashboxStore.instance.addListener(_onStoreChanged);
   }
 
   @override
   void dispose() {
-    WarehouseStore.instance.removeListener(_onStoreChanged);
-    _searchController.dispose();
+    CashboxStore.instance.removeListener(_onStoreChanged);
     super.dispose();
   }
 
@@ -842,128 +1335,67 @@ class _WarehousesPageState extends State<WarehousesPage> {
     if (mounted) setState(() {});
   }
 
-  String _formatNumber(num n) {
+  String _fmt(num n) {
     final s = n.toStringAsFixed(0);
-    final reg = RegExp(r'(\d{1,3})(?=(\d{3})+(?!\d))');
-    return s.replaceAllMapped(reg, (m) => '${m[1]},');
+    return s.replaceAllMapped(RegExp(r'(\d{1,3})(?=(\d{3})+(?!\d))'), (m) => '${m[1]},');
   }
 
-  Widget _filterOption(BuildContext ctx, String value, String title) {
-    final selected = _statusFilter == value;
-    return ListTile(
-      leading: Icon(
-        selected ? Icons.radio_button_checked : Icons.radio_button_unchecked,
-        color: selected ? const Color(0xFF0B6FE0) : Colors.grey,
-      ),
-      title: Text(title),
-      onTap: () {
-        setState(() => _statusFilter = value);
-        Navigator.pop(ctx);
-      },
-    );
+  void _open(Widget page) {
+    Navigator.push(context, MaterialPageRoute(builder: (_) => page));
   }
 
-  void _openFilterSheet() {
-    showModalBottomSheet(
-      context: context,
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(22)),
-      ),
-      builder: (ctx) => Padding(
-        padding: const EdgeInsets.all(20),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            const Text(
-              'فلترة المخازن حسب الحالة',
-              style: TextStyle(fontSize: 17, fontWeight: FontWeight.bold, color: Color(0xFF0B3B6E)),
-            ),
-            const SizedBox(height: 12),
-            _filterOption(ctx, 'all', 'جميع المخازن'),
-            _filterOption(ctx, 'available', 'متاح فقط'),
-            _filterOption(ctx, 'counting', 'قيد الجرد فقط'),
-          ],
-        ),
-      ),
-    );
-  }
-
-  void _openAddWarehouseDialog() {
+  void _openAddAccountDialog() {
     final nameCtrl = TextEditingController();
-    final locCtrl = TextEditingController();
-    final itemsCtrl = TextEditingController(text: '0');
-    final valCtrl = TextEditingController(text: '0');
-    bool isAvailable = true;
+    final branchCtrl = TextEditingController();
+    final balanceCtrl = TextEditingController(text: '0');
+    final maskCtrl = TextEditingController();
+    CashAccountType type = CashAccountType.cash;
 
     showDialog(
       context: context,
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setDialogState) => AlertDialog(
-          title: const Text('إضافة مخزن جديد'),
+          title: const Text('إضافة حساب نقدي أو بنكي'),
           content: SingleChildScrollView(
             child: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
-                TextField(
-                  controller: nameCtrl,
-                  decoration: const InputDecoration(labelText: 'اسم المخزن'),
+                DropdownButtonFormField<CashAccountType>(
+                  value: type,
+                  decoration: const InputDecoration(labelText: 'نوع الحساب'),
+                  items: const [
+                    DropdownMenuItem(value: CashAccountType.cash, child: Text('حساب نقدي')),
+                    DropdownMenuItem(value: CashAccountType.bank, child: Text('حساب بنكي')),
+                  ],
+                  onChanged: (v) => setDialogState(() => type = v ?? CashAccountType.cash),
                 ),
-                const SizedBox(height: 10),
-                TextField(
-                  controller: locCtrl,
-                  decoration: const InputDecoration(labelText: 'الموقع / المدينة'),
-                ),
-                const SizedBox(height: 10),
-                TextField(
-                  controller: itemsCtrl,
-                  keyboardType: TextInputType.number,
-                  decoration: const InputDecoration(labelText: 'عدد الأصناف'),
-                ),
-                const SizedBox(height: 10),
-                TextField(
-                  controller: valCtrl,
-                  keyboardType: TextInputType.number,
-                  decoration: const InputDecoration(labelText: 'قيمة المخزون (ر.ي)'),
-                ),
-                const SizedBox(height: 8),
-                SwitchListTile(
-                  contentPadding: EdgeInsets.zero,
-                  title: const Text('حالة المخزن: متاح'),
-                  value: isAvailable,
-                  onChanged: (v) => setDialogState(() => isAvailable = v),
-                ),
+                TextField(controller: nameCtrl, decoration: const InputDecoration(labelText: 'اسم الحساب')),
+                TextField(controller: branchCtrl, decoration: const InputDecoration(labelText: 'الفرع')),
+                if (type == CashAccountType.bank)
+                  TextField(controller: maskCtrl, decoration: const InputDecoration(labelText: 'آخر 4 أرقام (مثال: 4521)')),
+                TextField(controller: balanceCtrl, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'الرصيد الافتتاحي (ر.ي)')),
               ],
             ),
           ),
           actions: [
             TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('إلغاء')),
             ElevatedButton(
-              onPressed: () {
+              onPressed: () async {
                 final name = nameCtrl.text.trim();
                 if (name.isEmpty) return;
-                final store = WarehouseStore.instance;
-                store.addWarehouse(
-                  WarehouseItem(
-                    id: 'WH-${store.warehouses.length + 1}',
+                final store = CashboxStore.instance;
+                await store.addAccount(
+                  CashAccount(
+                    id: 'ACC-${DateTime.now().microsecondsSinceEpoch}',
                     name: name,
-                    location: locCtrl.text.trim().isEmpty ? 'الفرع الرئيسي' : locCtrl.text.trim(),
-                    itemsCount: int.tryParse(itemsCtrl.text.trim()) ?? 0,
-                    value: double.tryParse(valCtrl.text.trim()) ?? 0,
-                    isAvailable: isAvailable,
-                    accentColor: const Color(0xFFF59E0B),
-                    icon: Icons.warehouse_rounded,
+                    branch: branchCtrl.text.trim(),
+                    type: type,
+                    maskedNumber: type == CashAccountType.bank ? maskCtrl.text.trim() : '',
+                    balance: double.tryParse(balanceCtrl.text.trim()) ?? 0,
                   ),
                 );
-                Navigator.pop(ctx);
-                ScaffoldMessenger.of(context).showSnackBar(
-                  const SnackBar(content: Text('تمت إضافة المخزن بنجاح')),
-                );
+                if (ctx.mounted) Navigator.pop(ctx);
               },
-              style: ElevatedButton.styleFrom(
-                backgroundColor: const Color(0xFF0B3B6E),
-                foregroundColor: Colors.white,
-              ),
               child: const Text('حفظ'),
             ),
           ],
@@ -972,91 +1404,72 @@ class _WarehousesPageState extends State<WarehousesPage> {
     );
   }
 
-  void _openMovementDialog(String movementType) {
-    final store = WarehouseStore.instance;
-    if (store.warehouses.isEmpty) return;
+  void _openTxDialog(CashTxType txType) {
+    final store = CashboxStore.instance;
+    if (store.accounts.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('أضف حساباً أولاً لتسجيل حركة مالية')),
+      );
+      return;
+    }
 
-    String selectedId = store.warehouses.first.id;
-    String? targetId = store.warehouses.length > 1 ? store.warehouses[1].id : null;
-    final qtyCtrl = TextEditingController(text: '10');
-    final valCtrl = TextEditingController(text: '5000');
+    String sourceId = store.accounts.first.id;
+    String? targetId = store.accounts.length > 1 ? store.accounts[1].id : null;
+    final titleCtrl = TextEditingController();
+    final amountCtrl = TextEditingController();
 
     showDialog(
       context: context,
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setDialogState) => AlertDialog(
-          title: Text(movementType),
+          title: Text(
+            txType == CashTxType.incoming
+                ? 'نقد وارد'
+                : txType == CashTxType.outgoing
+                    ? 'نقد منصرف'
+                    : txType == CashTxType.bankDeposit
+                        ? 'إيداع في البنك'
+                        : 'تحويل بين الحسابات',
+          ),
           content: SingleChildScrollView(
             child: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
                 DropdownButtonFormField<String>(
-                  value: selectedId,
-                  decoration: const InputDecoration(labelText: 'المخزن'),
-                  items: store.warehouses
-                      .map((w) => DropdownMenuItem(value: w.id, child: Text(w.name)))
-                      .toList(),
+                  value: sourceId,
+                  decoration: const InputDecoration(labelText: 'من حساب'),
+                  items: store.accounts.map((a) => DropdownMenuItem(value: a.id, child: Text(a.name))).toList(),
                   onChanged: (v) => setDialogState(() {
-                    if (v != null) selectedId = v;
+                    if (v != null) sourceId = v;
                   }),
                 ),
-                if (movementType == 'تحويل مخزني' && store.warehouses.length > 1) ...[
-                  const SizedBox(height: 10),
+                if ((txType == CashTxType.transfer || txType == CashTxType.bankDeposit) && store.accounts.length > 1)
                   DropdownButtonFormField<String>(
                     value: targetId,
-                    decoration: const InputDecoration(labelText: 'إلى مخزن'),
-                    items: store.warehouses
-                        .where((w) => w.id != selectedId)
-                        .map((w) => DropdownMenuItem(value: w.id, child: Text(w.name)))
-                        .toList(),
+                    decoration: const InputDecoration(labelText: 'إلى حساب'),
+                    items: store.accounts.where((a) => a.id != sourceId).map((a) => DropdownMenuItem(value: a.id, child: Text(a.name))).toList(),
                     onChanged: (v) => setDialogState(() => targetId = v),
                   ),
-                ],
-                const SizedBox(height: 10),
-                TextField(
-                  controller: qtyCtrl,
-                  keyboardType: TextInputType.number,
-                  decoration: InputDecoration(
-                    labelText: (movementType == 'تسوية مخزنية' || movementType == 'جرد مخزني')
-                        ? 'الرصيد الفعلي (عدد الأصناف)'
-                        : 'الكمية',
-                  ),
-                ),
-                const SizedBox(height: 10),
-                TextField(
-                  controller: valCtrl,
-                  keyboardType: TextInputType.number,
-                  decoration: InputDecoration(
-                    labelText: (movementType == 'تسوية مخزنية' || movementType == 'جرد مخزني')
-                        ? 'القيمة الفعلية (ر.ي)'
-                        : 'قيمة الحركة (ر.ي)',
-                  ),
-                ),
+                TextField(controller: titleCtrl, decoration: const InputDecoration(labelText: 'البيان / الوصف')),
+                TextField(controller: amountCtrl, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'المبلغ (ر.ي)')),
               ],
             ),
           ),
           actions: [
             TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('إلغاء')),
             ElevatedButton(
-              onPressed: () {
-                final qty = int.tryParse(qtyCtrl.text.trim()) ?? 0;
-                final val = double.tryParse(valCtrl.text.trim()) ?? 0;
-                store.applyMovement(
-                  warehouseId: selectedId,
-                  type: movementType,
-                  qtyDelta: qty,
-                  valueDelta: val,
-                  targetWarehouseId: targetId,
+              onPressed: () async {
+                final amount = double.tryParse(amountCtrl.text.trim()) ?? 0;
+                if (amount <= 0) return;
+                await store.recordTransaction(
+                  accountId: sourceId,
+                  type: txType,
+                  amount: amount,
+                  title: titleCtrl.text,
+                  targetAccountId: targetId,
                 );
-                Navigator.pop(ctx);
-                ScaffoldMessenger.of(context).showSnackBar(
-                  SnackBar(content: Text('تم تنفيذ $movementType بنجاح')),
-                );
+                if (ctx.mounted) Navigator.pop(ctx);
               },
-              style: ElevatedButton.styleFrom(
-                backgroundColor: const Color(0xFF0B3B6E),
-                foregroundColor: Colors.white,
-              ),
               child: const Text('تأكيد'),
             ),
           ],
@@ -1067,584 +1480,332 @@ class _WarehousesPageState extends State<WarehousesPage> {
 
   @override
   Widget build(BuildContext context) {
-    final store = WarehouseStore.instance;
-    final query = _searchController.text.trim().toLowerCase();
+    final store = CashboxStore.instance;
+    final branches = store.accounts.map((a) => a.branch).where((b) => b.isNotEmpty).toSet().toList();
 
-    final filtered = store.warehouses.where((w) {
-      final matchesQuery = query.isEmpty ||
-          w.name.toLowerCase().contains(query) ||
-          w.location.toLowerCase().contains(query);
-      final matchesStatus = _statusFilter == 'all' ||
-          (_statusFilter == 'available' && w.isAvailable) ||
-          (_statusFilter == 'counting' && !w.isAvailable);
-      return matchesQuery && matchesStatus;
-    }).toList();
+    final cashList = store.cashAccounts.where((a) => _selectedBranch == null || a.branch == _selectedBranch).toList();
+    final bankList = store.bankAccounts.where((a) => _selectedBranch == null || a.branch == _selectedBranch).toList();
+    final txList = store.transactions.where((t) => _selectedBranch == null || t.branch == _selectedBranch).toList();
 
-    final visibleWarehouses =
-        _showAllWarehouses ? filtered : filtered.take(4).toList();
+    final visibleCash = _showAllCash ? cashList : cashList.take(5).toList();
+    final visibleBanks = _showAllBanks ? bankList : bankList.take(3).toList();
 
     return Scaffold(
       backgroundColor: const Color(0xFFF3F5F9),
-      body: SingleChildScrollView(
-        child: Column(
-          children: [
-            // الهيدر الأزرق الداكن
-            Container(
-              padding: const EdgeInsets.fromLTRB(16, 46, 16, 22),
-              decoration: const BoxDecoration(
-                gradient: LinearGradient(
-                  colors: [Color(0xFF0A2E5C), Color(0xFF0F4C81)],
-                  begin: Alignment.topRight,
-                  end: Alignment.bottomLeft,
+      body: Column(
+        children: [
+          Container(
+            padding: const EdgeInsets.fromLTRB(16, 44, 16, 16),
+            decoration: const BoxDecoration(
+              gradient: LinearGradient(colors: [Color(0xFF0A2E5C), Color(0xFF164E8A)], begin: Alignment.topRight, end: Alignment.bottomLeft),
+              borderRadius: BorderRadius.only(bottomLeft: Radius.circular(24), bottomRight: Radius.circular(24)),
+            ),
+            child: Column(
+              children: [
+                Row(
+                  children: [
+                    InkWell(onTap: () => _open(const ProfilePage()), child: const CircleAvatar(radius: 20, backgroundColor: Colors.white, child: Icon(Icons.person, color: Color(0xFF0A2E5C)))),
+                    const SizedBox(width: 10),
+                    IconButton(onPressed: () => _open(const NotificationsPage()), icon: const Icon(Icons.notifications, color: Colors.white, size: 26)),
+                    const Spacer(),
+                    const Text('دفتري ERP', style: TextStyle(color: Colors.white, fontSize: 22, fontWeight: FontWeight.w800)),
+                    const SizedBox(width: 8),
+                    Container(padding: const EdgeInsets.all(4), decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(6)), child: const Icon(Icons.check, color: Color(0xFF0A2E5C), size: 18)),
+                  ],
                 ),
-                borderRadius: BorderRadius.only(
-                  bottomLeft: Radius.circular(28),
-                  bottomRight: Radius.circular(28),
+                const SizedBox(height: 8),
+                Row(
+                  children: [
+                    const Spacer(),
+                    const Column(
+                      crossAxisAlignment: CrossAxisAlignment.end,
+                      children: [
+                        Text('الصندوق', style: TextStyle(color: Colors.white, fontSize: 24, fontWeight: FontWeight.w800)),
+                        Text('إدارة النقد والحسابات البنكية لكل الفروع', style: TextStyle(color: Colors.white70, fontSize: 12)),
+                      ],
+                    ),
+                    const SizedBox(width: 10),
+                    IconButton(onPressed: () => Navigator.pop(context), icon: const Icon(Icons.arrow_forward_rounded, color: Colors.white)),
+                  ],
                 ),
-              ),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Row(
+                const SizedBox(height: 10),
+                SingleChildScrollView(
+                  scrollDirection: Axis.horizontal,
+                  child: Row(
                     children: [
-                      InkWell(
-                        borderRadius: BorderRadius.circular(12),
-                        onTap: () => Navigator.pop(context),
-                        child: Container(
-                          width: 42,
-                          height: 42,
-                          decoration: BoxDecoration(
-                            color: Colors.white.withValues(alpha: 0.14),
-                            borderRadius: BorderRadius.circular(12),
-                          ),
-                          child: const Icon(Icons.apps_rounded, color: Colors.white, size: 22),
-                        ),
-                      ),
-                      const Spacer(),
-                      _headerCircleIcon(
-                        Icons.search_rounded,
-                        onTap: () => FocusScope.of(context).requestFocus(FocusNode()),
-                      ),
-                      const SizedBox(width: 10),
-                      Stack(
-                        clipBehavior: Clip.none,
-                        children: [
-                          _headerCircleIcon(
-                            Icons.notifications_none_rounded,
-                            onTap: () => Navigator.push(
-                              context,
-                              MaterialPageRoute(builder: (_) => const NotificationsPage()),
-                            ),
-                          ),
-                          Positioned(
-                            top: 2,
-                            right: 2,
-                            child: Container(
-                              width: 9,
-                              height: 9,
-                              decoration: const BoxDecoration(
-                                color: Color(0xFFEF4444),
-                                shape: BoxShape.circle,
-                              ),
-                            ),
-                          ),
-                        ],
-                      ),
+                      _branchChip('كل الفروع', null),
+                      ...branches.map((b) => _branchChip(b, b)),
                     ],
                   ),
-                  const SizedBox(height: 18),
-                  const Text(
-                    'المخازن',
-                    style: TextStyle(
-                      color: Colors.white,
-                      fontSize: 28,
-                      fontWeight: FontWeight.w800,
-                    ),
-                  ),
-                  const SizedBox(height: 4),
-                  const Text(
-                    'إدارة المخزون والحركات المخزنية',
-                    style: TextStyle(
-                      color: Colors.white70,
-                      fontSize: 13,
-                    ),
-                  ),
-                  const SizedBox(height: 12),
+                ),
+              ],
+            ),
+          ),
+          Expanded(
+            child: SingleChildScrollView(
+              padding: const EdgeInsets.all(14),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
                   Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-                    decoration: BoxDecoration(
-                      color: Colors.white.withValues(alpha: 0.14),
-                      borderRadius: BorderRadius.circular(20),
-                      border: Border.all(color: Colors.white24),
-                    ),
+                    padding: const EdgeInsets.symmetric(vertical: 14, horizontal: 8),
+                    decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(18)),
                     child: Row(
-                      mainAxisSize: MainAxisSize.min,
                       children: [
-                        const Icon(Icons.warehouse_rounded, color: Colors.white, size: 15),
-                        const SizedBox(width: 6),
-                        Text(
-                          '${store.warehouses.length} مخازن نشطة  •  إجمالي الأصناف ${_formatNumber(store.totalItems)}',
-                          style: const TextStyle(
-                            color: Colors.white,
-                            fontSize: 12,
-                            fontWeight: FontWeight.w600,
-                          ),
-                        ),
+                        _kpiCol(Icons.upload_rounded, const Color(0xFFEF4444), 'منصرف اليوم', '${_fmt(store.outgoingSum(_selectedBranch))} ر.ي', 'تشغيل ومصروفات'),
+                        _vDiv(),
+                        _kpiCol(Icons.download_rounded, const Color(0xFF16A34A), 'وارد اليوم', '${_fmt(store.incomingSum(_selectedBranch))} ر.ي', 'من العمليات'),
+                        _vDiv(),
+                        _kpiCol(Icons.account_balance_wallet_rounded, const Color(0xFF2563EB), 'إجمالي النقد', '${_fmt(store.totalCash(_selectedBranch))} ر.ي', 'متاح الآن'),
                       ],
                     ),
                   ),
-                ],
-              ),
-            ),
-
-            // شريط البحث والفلترة
-            Padding(
-              padding: const EdgeInsets.fromLTRB(16, 14, 16, 12),
-              child: Row(
-                children: [
-                  Expanded(
-                    child: Container(
-                      height: 48,
-                      padding: const EdgeInsets.symmetric(horizontal: 12),
-                      decoration: BoxDecoration(
-                        color: Colors.white,
-                        borderRadius: BorderRadius.circular(14),
-                        boxShadow: [
-                          BoxShadow(
-                            color: Colors.black.withValues(alpha: 0.03),
-                            blurRadius: 8,
-                            offset: const Offset(0, 2),
-                          ),
-                        ],
-                      ),
-                      child: Row(
-                        children: [
-                          const Icon(Icons.search_rounded, color: Color(0xFF94A3B8)),
-                          const SizedBox(width: 8),
-                          Expanded(
-                            child: TextField(
-                              controller: _searchController,
-                              onChanged: (_) => setState(() {}),
-                              decoration: const InputDecoration(
-                                border: InputBorder.none,
-                                hintText: 'ابحث عن مخزن...',
-                                hintStyle: TextStyle(color: Color(0xFF94A3B8), fontSize: 14),
-                              ),
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
+                  const SizedBox(height: 10),
+                  Row(
+                    children: [
+                      Expanded(child: _actionTile('إيداع بنكي', '${_fmt(store.bankDepositSum(_selectedBranch))} ر.ي', Icons.account_balance_rounded, const Color(0xFF0A2E5C), () => _openTxDialog(CashTxType.bankDeposit))),
+                      const SizedBox(width: 8),
+                      Expanded(child: _actionTile('نقد منصرف', '${_fmt(store.outgoingSum(_selectedBranch))} ر.ي', Icons.remove_circle_rounded, const Color(0xFFEF4444), () => _openTxDialog(CashTxType.outgoing))),
+                      const SizedBox(width: 8),
+                      Expanded(child: _actionTile('نقد وارد', '${_fmt(store.incomingSum(_selectedBranch))} ر.ي', Icons.add_circle_rounded, const Color(0xFF16A34A), () => _openTxDialog(CashTxType.incoming))),
+                    ],
                   ),
-                  const SizedBox(width: 10),
-                  InkWell(
-                    borderRadius: BorderRadius.circular(14),
-                    onTap: _openFilterSheet,
-                    child: Container(
-                      width: 48,
-                      height: 48,
-                      decoration: BoxDecoration(
-                        color: Colors.white,
-                        borderRadius: BorderRadius.circular(14),
-                        boxShadow: [
-                          BoxShadow(
-                            color: Colors.black.withValues(alpha: 0.03),
-                            blurRadius: 8,
-                            offset: const Offset(0, 2),
-                          ),
-                        ],
-                      ),
-                      child: Icon(
-                        Icons.tune_rounded,
-                        color: _statusFilter == 'all'
-                            ? const Color(0xFF0B3B6E)
-                            : const Color(0xFF0B6FE0),
-                      ),
-                    ),
+                  const SizedBox(height: 14),
+                  Row(
+                    children: [
+                      if (cashList.length > 5)
+                        InkWell(
+                          onTap: () => setState(() => _showAllCash = !_showAllCash),
+                          child: Text(_showAllCash ? 'إخفاء' : 'عرض الكل <', style: const TextStyle(color: Color(0xFF2563EB), fontWeight: FontWeight.bold, fontSize: 12)),
+                        ),
+                      const Spacer(),
+                      Text('كل حسابات النقد (${cashList.length})', style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 15)),
+                    ],
                   ),
-                ],
-              ),
-            ),
-
-            // شبكة العمليات المخزنية (6 كروت)
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 16),
-              child: GridView.count(
-                crossAxisCount: 3,
-                shrinkWrap: true,
-                physics: const NeverScrollableScrollPhysics(),
-                crossAxisSpacing: 10,
-                mainAxisSpacing: 10,
-                childAspectRatio: 0.92,
-                children: [
-                  _operationCard(
-                    title: 'صرف مخزني',
-                    subtitle: 'صرف الأصناف للجهات',
-                    icon: Icons.outbox_rounded,
-                    color: const Color(0xFFEF4444),
-                    bg: const Color(0xFFFEE2E2),
-                    onTap: () => _openMovementDialog('صرف مخزني'),
-                  ),
-                  _operationCard(
-                    title: 'توريد مخزني',
-                    subtitle: 'استلام وتوريد الأصناف',
-                    icon: Icons.move_to_inbox_rounded,
-                    color: const Color(0xFF16A34A),
-                    bg: const Color(0xFFDCFCE7),
-                    onTap: () => _openMovementDialog('توريد مخزني'),
-                  ),
-                  _operationCard(
-                    title: 'تحويل مخزني',
-                    subtitle: 'نقل بين المخازن',
-                    icon: Icons.swap_horiz_rounded,
-                    color: const Color(0xFF2563EB),
-                    bg: const Color(0xFFDBEAFE),
-                    onTap: () => _openMovementDialog('تحويل مخزني'),
-                  ),
-                  _operationCard(
-                    title: 'تسوية مخزنية',
-                    subtitle: 'تصحيح فروقات الجرد',
-                    icon: Icons.balance_rounded,
-                    color: const Color(0xFF7C3AED),
-                    bg: const Color(0xFFEDE9FE),
-                    onTap: () => _openMovementDialog('تسوية مخزنية'),
-                  ),
-                  _operationCard(
-                    title: 'إضافة مخزن',
-                    subtitle: 'إنشاء مخزن جديد',
-                    icon: Icons.add_business_rounded,
-                    color: const Color(0xFFF59E0B),
-                    bg: const Color(0xFFFEF3C7),
-                    onTap: _openAddWarehouseDialog,
-                  ),
-                  _operationCard(
-                    title: 'جرد مخزني',
-                    subtitle: 'جرد فعلي للأصناف',
-                    icon: Icons.fact_check_rounded,
-                    color: const Color(0xFF0D9488),
-                    bg: const Color(0xFFCCFBF1),
-                    onTap: () => _openMovementDialog('جرد مخزني'),
-                  ),
-                ],
-              ),
-            ),
-
-            // عنوان قائمة المخازن
-            Padding(
-              padding: const EdgeInsets.fromLTRB(16, 18, 16, 8),
-              child: Row(
-                children: [
+                  const SizedBox(height: 6),
                   Container(
-                    width: 4,
-                    height: 18,
-                    decoration: BoxDecoration(
-                      color: const Color(0xFF0B6FE0),
-                      borderRadius: BorderRadius.circular(4),
-                    ),
+                    decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(16)),
+                    child: visibleCash.isEmpty
+                        ? const Padding(padding: EdgeInsets.all(20), child: Center(child: Text('لا توجد حسابات نقدية مضافة بعد', style: TextStyle(color: Colors.grey))))
+                        : Column(children: visibleCash.map((a) => _accountRow(a)).toList()),
                   ),
-                  const SizedBox(width: 8),
-                  const Text(
-                    'قائمة المخازن',
-                    style: TextStyle(
-                      fontSize: 17,
-                      fontWeight: FontWeight.w800,
-                      color: Color(0xFF0F172A),
-                    ),
+                  const SizedBox(height: 14),
+                  Row(
+                    children: [
+                      if (bankList.length > 3)
+                        InkWell(
+                          onTap: () => setState(() => _showAllBanks = !_showAllBanks),
+                          child: Text(_showAllBanks ? 'إخفاء' : 'عرض الكل <', style: const TextStyle(color: Color(0xFF2563EB), fontWeight: FontWeight.bold, fontSize: 12)),
+                        ),
+                      const Spacer(),
+                      Text('الحسابات البنكية (${bankList.length})', style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 15)),
+                    ],
                   ),
-                  const Spacer(),
-                  if (filtered.length > 4)
-                    InkWell(
-                      onTap: () => setState(() => _showAllWarehouses = !_showAllWarehouses),
-                      child: Text(
-                        _showAllWarehouses ? 'إخفاء <' : 'عرض الكل <',
-                        style: const TextStyle(
-                          color: Color(0xFF0B6FE0),
-                          fontWeight: FontWeight.bold,
-                          fontSize: 13,
+                  const SizedBox(height: 6),
+                  Container(
+                    decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(16)),
+                    child: visibleBanks.isEmpty
+                        ? const Padding(padding: EdgeInsets.all(20), child: Center(child: Text('لا توجد حسابات بنكية مضافة بعد', style: TextStyle(color: Colors.grey))))
+                        : Column(children: visibleBanks.map((a) => _accountRow(a)).toList()),
+                  ),
+                  const SizedBox(height: 12),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: OutlinedButton.icon(
+                          onPressed: () => _openTxDialog(CashTxType.bankDeposit),
+                          icon: const Icon(Icons.account_balance_rounded),
+                          label: const Text('إيداع في البنك'),
+                          style: OutlinedButton.styleFrom(backgroundColor: Colors.white, padding: const EdgeInsets.symmetric(vertical: 12), shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14))),
                         ),
                       ),
-                    ),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: ElevatedButton.icon(
+                          onPressed: () => _openTxDialog(CashTxType.transfer),
+                          icon: const Icon(Icons.swap_horiz_rounded),
+                          label: const Text('تحويل بين الحسابات'),
+                          style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF1D63B8), foregroundColor: Colors.white, padding: const EdgeInsets.symmetric(vertical: 12), shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14))),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 14),
+                  const Row(
+                    children: [
+                      Text('الكل', style: TextStyle(color: Color(0xFF2563EB), fontWeight: FontWeight.bold, fontSize: 13)),
+                      Spacer(),
+                      Text('أحدث الحركات', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 15)),
+                    ],
+                  ),
+                  const SizedBox(height: 6),
+                  Container(
+                    decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(16)),
+                    child: txList.isEmpty
+                        ? const Padding(padding: EdgeInsets.all(20), child: Center(child: Text('لا توجد حركات مالية بعد', style: TextStyle(color: Colors.grey))))
+                        : Column(
+                            children: txList.take(10).map((t) {
+                              final isPos = t.type == CashTxType.incoming;
+                              return ListTile(
+                                leading: Text('${_fmt(t.amount)} ر.ي ${isPos ? "+" : "-"}', style: TextStyle(color: isPos ? const Color(0xFF16A34A) : const Color(0xFFEF4444), fontWeight: FontWeight.bold)),
+                                title: Text(t.title, textAlign: TextAlign.right, style: const TextStyle(fontWeight: FontWeight.bold)),
+                                subtitle: Text('${t.accountName}${t.branch.isNotEmpty ? " • ${t.branch}" : ""} • ${t.timeLabel}', textAlign: TextAlign.right),
+                                trailing: CircleAvatar(radius: 16, backgroundColor: (isPos ? const Color(0xFF16A34A) : const Color(0xFFEF4444)).withValues(alpha: 0.14), child: Icon(isPos ? Icons.arrow_downward : Icons.arrow_upward, size: 16, color: isPos ? const Color(0xFF16A34A) : const Color(0xFFEF4444))),
+                              );
+                            }).toList(),
+                          ),
+                  ),
                 ],
               ),
             ),
-
-            // بطاقات المخازن
-            if (visibleWarehouses.isEmpty)
-              Container(
-                margin: const EdgeInsets.all(16),
-                padding: const EdgeInsets.all(24),
-                decoration: BoxDecoration(
-                  color: Colors.white,
-                  borderRadius: BorderRadius.circular(16),
-                ),
-                child: const Center(
-                  child: Text('لا توجد مخازن مطابقة للبحث أو الفلتر'),
-                ),
-              )
-            else
-              ...visibleWarehouses.map((w) => _warehouseTile(w)),
-
-            const SizedBox(height: 20),
-          ],
-        ),
+          ),
+        ],
+      ),
+      floatingActionButton: FloatingActionButton(
+        onPressed: _openAddAccountDialog,
+        backgroundColor: const Color(0xFF1D63B8),
+        foregroundColor: Colors.white,
+        child: const Icon(Icons.add),
       ),
       bottomNavigationBar: BottomNavigationBar(
         currentIndex: _navIndex,
         onTap: (i) {
           setState(() => _navIndex = i);
           if (i == 0) Navigator.pop(context);
-          if (i == 1) {
-            Navigator.push(context, MaterialPageRoute(builder: (_) => const ReportsPage()));
-          }
-          if (i == 2) _openAddWarehouseDialog();
-          if (i == 3) {
-            Navigator.push(context, MaterialPageRoute(builder: (_) => const SettingsPage()));
-          }
+          if (i == 1) _open(const InvoicesPage());
+          if (i == 2) _openAddAccountDialog();
+          if (i == 3) _open(const ReportsPage());
+          if (i == 4) _open(const SettingsPage());
         },
         backgroundColor: Colors.white,
         selectedItemColor: const Color(0xFF0B3B6E),
         unselectedItemColor: const Color(0xFF94A3B8),
         type: BottomNavigationBarType.fixed,
         items: const [
-          BottomNavigationBarItem(icon: Icon(Icons.warehouse_rounded), label: 'المخازن'),
+          BottomNavigationBarItem(icon: Icon(Icons.home_rounded), label: 'الرئيسية'),
+          BottomNavigationBarItem(icon: Icon(Icons.receipt_long_rounded), label: 'الفواتير'),
+          BottomNavigationBarItem(icon: Icon(Icons.add_circle_rounded, size: 40, color: Color(0xFF0B6FE0)), label: 'إضافة'),
           BottomNavigationBarItem(icon: Icon(Icons.bar_chart_rounded), label: 'التقارير'),
-          BottomNavigationBarItem(
-            icon: Icon(Icons.add_circle_rounded, size: 38, color: Color(0xFF0B6FE0)),
-            label: 'إضافة',
-          ),
           BottomNavigationBarItem(icon: Icon(Icons.settings_rounded), label: 'الإعدادات'),
         ],
       ),
     );
   }
 
-  Widget _headerCircleIcon(IconData icon, {required VoidCallback onTap}) {
+  Widget _branchChip(String label, String? branch) {
+    final active = _selectedBranch == branch;
+    return Padding(
+      padding: const EdgeInsets.only(left: 8),
+      child: InkWell(
+        onTap: () => setState(() => _selectedBranch = branch),
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+          decoration: BoxDecoration(color: active ? Colors.white : Colors.white.withValues(alpha: 0.14), borderRadius: BorderRadius.circular(14)),
+          child: Text(label, style: TextStyle(color: active ? const Color(0xFF0A2E5C) : Colors.white, fontWeight: FontWeight.bold, fontSize: 12)),
+        ),
+      ),
+    );
+  }
+
+  Widget _vDiv() => Container(width: 1, height: 64, color: const Color(0xFFE2E8F0));
+
+  Widget _kpiCol(IconData icon, Color color, String title, String value, String sub) {
+    return Expanded(
+      child: Column(
+        children: [
+          Container(padding: const EdgeInsets.all(6), decoration: BoxDecoration(color: color.withValues(alpha: 0.14), borderRadius: BorderRadius.circular(8)), child: Icon(icon, color: color, size: 18)),
+          const SizedBox(height: 6),
+          Text(title, style: const TextStyle(fontSize: 11, color: Color(0xFF64748B))),
+          Text(value, style: const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w800)),
+          Text(sub, style: const TextStyle(fontSize: 10, color: Color(0xFF94A3B8))),
+        ],
+      ),
+    );
+  }
+
+  Widget _actionTile(String title, String value, IconData icon, Color color, VoidCallback onTap) {
     return InkWell(
-      borderRadius: BorderRadius.circular(20),
       onTap: onTap,
       child: Container(
-        width: 38,
-        height: 38,
-        decoration: BoxDecoration(
-          color: Colors.white.withValues(alpha: 0.14),
-          shape: BoxShape.circle,
-        ),
-        child: Icon(icon, color: Colors.white, size: 20),
-      ),
-    );
-  }
-
-  Widget _operationCard({
-    required String title,
-    required String subtitle,
-    required IconData icon,
-    required Color color,
-    required Color bg,
-    required VoidCallback onTap,
-  }) {
-    return Material(
-      color: Colors.white,
-      borderRadius: BorderRadius.circular(18),
-      child: InkWell(
-        borderRadius: BorderRadius.circular(18),
-        onTap: onTap,
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(8, 10, 8, 10),
-          child: Column(
-            children: [
-              Row(
+        padding: const EdgeInsets.all(10),
+        decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(14)),
+        child: Row(
+          children: [
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.end,
                 children: [
-                  const Spacer(),
-                  Icon(Icons.chevron_left_rounded, size: 16, color: Colors.grey.shade400),
+                  Text(title, style: const TextStyle(fontSize: 11, color: Color(0xFF64748B))),
+                  Text(value, style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w800, color: color)),
                 ],
               ),
-              Container(
-                width: 46,
-                height: 46,
-                decoration: BoxDecoration(
-                  color: bg,
-                  borderRadius: BorderRadius.circular(14),
-                ),
-                child: Icon(icon, color: color, size: 25),
-              ),
-              const SizedBox(height: 8),
-              Text(
-                title,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: const TextStyle(
-                  fontSize: 12,
-                  fontWeight: FontWeight.w800,
-                  color: Color(0xFF0F172A),
-                ),
-              ),
-              const SizedBox(height: 2),
-              Text(
-                subtitle,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: const TextStyle(fontSize: 9.5, color: Color(0xFF64748B)),
-              ),
-            ],
-          ),
+            ),
+            const SizedBox(width: 6),
+            Icon(icon, color: color, size: 22),
+          ],
         ),
       ),
     );
   }
 
-  Widget _warehouseTile(WarehouseItem w) {
-    final statusColor = w.isAvailable ? const Color(0xFF16A34A) : const Color(0xFFF59E0B);
-    final statusBg = w.isAvailable ? const Color(0xFFDCFCE7) : const Color(0xFFFEF3C7);
-    final statusText = w.isAvailable ? 'متاح •' : 'قيد الجرد •';
-
-    return Container(
-      margin: const EdgeInsets.symmetric(horizontal: 16, vertical: 5),
-      decoration: BoxDecoration(
-        color: Colors.white,
-        borderRadius: BorderRadius.circular(16),
-        boxShadow: [
-          BoxShadow(
-            color: Colors.black.withValues(alpha: 0.025),
-            blurRadius: 8,
-            offset: const Offset(0, 2),
+  Widget _accountRow(CashAccount a) {
+    final isBank = a.type == CashAccountType.bank;
+    return ListTile(
+      leading: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          const Icon(Icons.chevron_left, color: Colors.grey),
+          Column(
+            mainAxisAlignment: MainAxisAlignment.center,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Text('الرصيد', style: TextStyle(fontSize: 9.5, color: Colors.grey)),
+              Text('${_fmt(a.balance)} ر.ي', style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 14)),
+            ],
           ),
         ],
       ),
-      child: InkWell(
-        borderRadius: BorderRadius.circular(16),
-        onTap: () {
-          Navigator.push(
-            context,
-            MaterialPageRoute(builder: (_) => WarehouseDetailsPage(warehouseId: w.id)),
-          );
-        },
-        child: Padding(
-          padding: const EdgeInsets.all(14),
-          child: Row(
-            children: [
-              Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  const Text(
-                    'قيمة المخزون',
-                    style: TextStyle(fontSize: 10.5, color: Color(0xFF64748B)),
-                  ),
-                  const SizedBox(height: 2),
-                  Row(
-                    children: [
-                      const Icon(Icons.chevron_right_rounded, size: 16, color: Color(0xFF94A3B8)),
-                      Text(
-                        '${_formatNumber(w.value)} ر.ي',
-                        style: const TextStyle(
-                          fontSize: 14,
-                          fontWeight: FontWeight.w800,
-                          color: Color(0xFF0F172A),
-                        ),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 4),
-                  Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
-                    decoration: BoxDecoration(
-                      color: statusBg,
-                      borderRadius: BorderRadius.circular(12),
-                    ),
-                    child: Text(
-                      statusText,
-                      style: TextStyle(
-                        fontSize: 10.5,
-                        fontWeight: FontWeight.bold,
-                        color: statusColor,
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-              const SizedBox(width: 10),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.end,
-                  children: [
-                    Text(
-                      w.name,
-                      style: const TextStyle(
-                        fontSize: 15,
-                        fontWeight: FontWeight.w800,
-                        color: Color(0xFF0F172A),
-                      ),
-                    ),
-                    const SizedBox(height: 3),
-                    Row(
-                      mainAxisAlignment: MainAxisAlignment.end,
-                      children: [
-                        Container(
-                          padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
-                          decoration: BoxDecoration(
-                            color: const Color(0xFFF1F5F9),
-                            borderRadius: BorderRadius.circular(8),
-                          ),
-                          child: Text(
-                            '${_formatNumber(w.itemsCount)} صنف',
-                            style: const TextStyle(
-                              fontSize: 10.5,
-                              fontWeight: FontWeight.bold,
-                              color: Color(0xFF334155),
-                            ),
-                          ),
-                        ),
-                        const SizedBox(width: 6),
-                        Flexible(
-                          child: Text(
-                            w.location,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: const TextStyle(fontSize: 11.5, color: Color(0xFF64748B)),
-                          ),
-                        ),
-                        const SizedBox(width: 2),
-                        const Icon(Icons.location_on_outlined, size: 13, color: Color(0xFF64748B)),
-                      ],
-                    ),
-                  ],
-                ),
-              ),
-              const SizedBox(width: 12),
-              Container(
-                width: 46,
-                height: 46,
-                decoration: BoxDecoration(
-                  color: w.accentColor.withValues(alpha: 0.14),
-                  borderRadius: BorderRadius.circular(14),
-                ),
-                child: Icon(w.icon, color: w.accentColor, size: 25),
-              ),
-            ],
-          ),
-        ),
+      title: Text(a.name, textAlign: TextAlign.right, style: const TextStyle(fontWeight: FontWeight.bold)),
+      subtitle: Row(
+        mainAxisAlignment: MainAxisAlignment.end,
+        children: [
+          if (a.maskedNumber.isNotEmpty) Text('**** ${a.maskedNumber}  ', style: const TextStyle(fontSize: 11, color: Colors.grey)),
+          if (a.branch.isNotEmpty)
+            Container(padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1), decoration: BoxDecoration(color: const Color(0xFFE0F2FE), borderRadius: BorderRadius.circular(6)), child: Text(a.branch, style: const TextStyle(fontSize: 10.5, color: Color(0xFF0369A1)))),
+        ],
       ),
+      trailing: CircleAvatar(radius: 18, backgroundColor: (isBank ? const Color(0xFF0A2E5C) : const Color(0xFF2563EB)).withValues(alpha: 0.14), child: Icon(isBank ? Icons.account_balance_rounded : Icons.account_balance_wallet_rounded, color: isBank ? const Color(0xFF0A2E5C) : const Color(0xFF2563EB), size: 19)),
     );
   }
 }
 
-class WarehouseDetailsPage extends StatefulWidget {
-  final String warehouseId;
-  const WarehouseDetailsPage({super.key, required this.warehouseId});
+// ============================================================================
+// صفحة المشتريات (مرتبطة بـ SQLite)
+// ============================================================================
+class PurchasesPage extends StatefulWidget {
+  const PurchasesPage({super.key});
 
   @override
-  State<WarehouseDetailsPage> createState() => _WarehouseDetailsPageState();
+  State<PurchasesPage> createState() => _PurchasesPageState();
 }
 
-class _WarehouseDetailsPageState extends State<WarehouseDetailsPage> {
+class _PurchasesPageState extends State<PurchasesPage> {
+  final TextEditingController _searchController = TextEditingController();
+  String? _selectedBranch;
+  PurchasePaymentStatus? _statusFilter;
+  String _tab = 'all';
+  int _navIndex = 0;
+
   @override
   void initState() {
     super.initState();
-    WarehouseStore.instance.addListener(_onStoreChanged);
+    PurchaseStore.instance.addListener(_onStoreChanged);
   }
 
   @override
   void dispose() {
-    WarehouseStore.instance.removeListener(_onStoreChanged);
+    PurchaseStore.instance.removeListener(_onStoreChanged);
+    _searchController.dispose();
     super.dispose();
   }
 
@@ -1652,60 +1813,291 @@ class _WarehouseDetailsPageState extends State<WarehouseDetailsPage> {
     if (mounted) setState(() {});
   }
 
+  String _fmt(num n) {
+    final s = n.toStringAsFixed(0);
+    return s.replaceAllMapped(RegExp(r'(\d{1,3})(?=(\d{3})+(?!\d))'), (m) => '${m[1]},');
+  }
+
+  void _open(Widget page) {
+    Navigator.push(context, MaterialPageRoute(builder: (_) => page));
+  }
+
   @override
   Widget build(BuildContext context) {
-    final warehouse = WarehouseStore.instance.warehouses
-        .firstWhere((w) => w.id == widget.warehouseId);
+    final store = PurchaseStore.instance;
+    final all = store.purchases;
+    final branches = all.map((e) => e.branch).where((e) => e.isNotEmpty).toSet().toList();
+    final q = _searchController.text.trim().toLowerCase();
+
+    final filtered = all.where((p) {
+      if (_selectedBranch != null && p.branch != _selectedBranch) return false;
+      if (_statusFilter != null && p.status != _statusFilter) return false;
+      if (_tab == 'cash' && p.status != PurchasePaymentStatus.paid) return false;
+      if (_tab == 'credit' && p.status == PurchasePaymentStatus.paid) return false;
+      if (q.isNotEmpty) {
+        final match = p.supplier.toLowerCase().contains(q) || p.id.toLowerCase().contains(q) || p.branch.toLowerCase().contains(q);
+        if (!match) return false;
+      }
+      return true;
+    }).toList();
 
     return Scaffold(
-      appBar: AppBar(
-        title: Text(warehouse.name),
-        backgroundColor: const Color(0xFF0B3B6E),
-        foregroundColor: Colors.white,
+      backgroundColor: const Color(0xFFF3F5F9),
+      body: Column(
+        children: [
+          Container(
+            padding: const EdgeInsets.fromLTRB(16, 44, 16, 16),
+            decoration: const BoxDecoration(gradient: LinearGradient(colors: [Color(0xFF0A2E5C), Color(0xFF164E8A)], begin: Alignment.topRight, end: Alignment.bottomLeft), borderRadius: BorderRadius.only(bottomLeft: Radius.circular(24), bottomRight: Radius.circular(24))),
+            child: Column(
+              children: [
+                Row(
+                  children: [
+                    InkWell(onTap: () => _open(const ProfilePage()), child: const CircleAvatar(radius: 20, backgroundColor: Colors.white, child: Icon(Icons.person, color: Color(0xFF0A2E5C)))),
+                    const SizedBox(width: 10),
+                    IconButton(onPressed: () => _open(const NotificationsPage()), icon: const Icon(Icons.notifications, color: Colors.white, size: 26)),
+                    const Spacer(),
+                    const Text('دفتري ERP', style: TextStyle(color: Colors.white, fontSize: 22, fontWeight: FontWeight.w800)),
+                    const SizedBox(width: 8),
+                    Container(padding: const EdgeInsets.all(4), decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(6)), child: const Icon(Icons.check, color: Color(0xFF0A2E5C), size: 18)),
+                  ],
+                ),
+                const SizedBox(height: 8),
+                Row(
+                  children: [
+                    const Spacer(),
+                    const Column(crossAxisAlignment: CrossAxisAlignment.end, children: [Text('المشتريات', style: TextStyle(color: Colors.white, fontSize: 24, fontWeight: FontWeight.w800)), Text('إدارة فواتير الشراء من الموردين', style: TextStyle(color: Colors.white70, fontSize: 12))]),
+                    const SizedBox(width: 10),
+                    IconButton(onPressed: () => Navigator.pop(context), icon: const Icon(Icons.arrow_forward_rounded, color: Colors.white)),
+                  ],
+                ),
+                const SizedBox(height: 10),
+                SingleChildScrollView(scrollDirection: Axis.horizontal, child: Row(children: [_branchChip('كل الفروع', null), ...branches.map((b) => _branchChip(b, b))])),
+              ],
+            ),
+          ),
+          Expanded(
+            child: SingleChildScrollView(
+              padding: const EdgeInsets.all(14),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Container(
+                    padding: const EdgeInsets.symmetric(vertical: 14, horizontal: 8),
+                    decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(18)),
+                    child: Row(
+                      children: [
+                        _summaryCol(Icons.hourglass_bottom_rounded, const Color(0xFF2563EB), 'المتبقي للموردين', '${_fmt(store.totalRemaining)} ر.ي', 'مستحق للسداد'),
+                        Container(width: 1, height: 64, color: const Color(0xFFE2E8F0)),
+                        _summaryCol(Icons.payments_rounded, const Color(0xFF16A34A), 'المدفوع', '${_fmt(store.totalPaid)} ر.ي', 'من الموردين'),
+                        Container(width: 1, height: 64, color: const Color(0xFFE2E8F0)),
+                        _summaryCol(Icons.shopping_cart_rounded, const Color(0xFFF59E0B), 'إجمالي المشتريات', '${_fmt(store.totalPurchases)} ر.ي', '${all.length} فاتورة'),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  Container(padding: const EdgeInsets.symmetric(horizontal: 12), decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(14)), child: TextField(controller: _searchController, onChanged: (_) => setState(() {}), decoration: const InputDecoration(border: InputBorder.none, hintText: 'ابحث عن مورد - رقم فاتورة - فرع...', prefixIcon: Icon(Icons.search)))),
+                  const SizedBox(height: 10),
+                  Row(
+                    children: [
+                      PopupMenuButton<PurchasePaymentStatus?>(
+                        onSelected: (v) => setState(() => _statusFilter = v),
+                        itemBuilder: (_) => const [
+                          PopupMenuItem(value: null, child: Text('جميع الحالات')),
+                          PopupMenuItem(value: PurchasePaymentStatus.paid, child: Text('مدفوعة')),
+                          PopupMenuItem(value: PurchasePaymentStatus.partial, child: Text('جزئية')),
+                          PopupMenuItem(value: PurchasePaymentStatus.unpaid, child: Text('غير مدفوعة')),
+                        ],
+                        child: Chip(label: const Text('تصفية'), avatar: const Icon(Icons.filter_alt_outlined, size: 16)),
+                      ),
+                      const Spacer(),
+                      _tabChip('آجل', 'credit'),
+                      const SizedBox(width: 6),
+                      _tabChip('نقدي', 'cash'),
+                      const SizedBox(width: 6),
+                      _tabChip('الكل ${all.length}', 'all'),
+                    ],
+                  ),
+                  const SizedBox(height: 12),
+                  if (filtered.isEmpty)
+                    Container(padding: const EdgeInsets.all(28), decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(18)), child: const Center(child: Text('لا توجد فواتير شراء مسجلة بعد', style: TextStyle(color: Colors.grey))))
+                  else
+                    ...filtered.map((p) => Card(color: Colors.white, child: ListTile(onTap: () => _open(PurchaseDetailsPage(purchaseId: p.id)), leading: CircleAvatar(child: Text(p.initial)), title: Text(p.supplier, style: const TextStyle(fontWeight: FontWeight.bold)), subtitle: Text('فاتورة # ${p.id} • ${p.date}'), trailing: Text(p.formattedAmount, style: const TextStyle(fontWeight: FontWeight.w800))))),
+                  const SizedBox(height: 14),
+                  SizedBox(height: 54, child: ElevatedButton.icon(onPressed: () => _open(const NewPurchasePage()), icon: const Icon(Icons.add_shopping_cart_rounded), label: const Text('إضافة عملية الشراء', style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold)), style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF1D63B8), foregroundColor: Colors.white, shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(28))))),
+                ],
+              ),
+            ),
+          ),
+        ],
       ),
+      floatingActionButtonLocation: FloatingActionButtonLocation.startFloat,
+      floatingActionButton: FloatingActionButton.extended(onPressed: () => _open(const NewPurchasePage()), backgroundColor: const Color(0xFF1D63B8), foregroundColor: Colors.white, icon: const Icon(Icons.add), label: const Text('فاتورة شراء جديدة')),
+      bottomNavigationBar: BottomNavigationBar(
+        currentIndex: _navIndex,
+        onTap: (i) {
+          setState(() => _navIndex = i);
+          if (i == 0) Navigator.pop(context);
+          if (i == 1) _open(const InvoicesPage());
+          if (i == 2) _open(const NewPurchasePage());
+          if (i == 3) _open(const ReportsPage());
+          if (i == 4) _open(const SettingsPage());
+        },
+        backgroundColor: Colors.white,
+        selectedItemColor: const Color(0xFF0B3B6E),
+        unselectedItemColor: const Color(0xFF94A3B8),
+        type: BottomNavigationBarType.fixed,
+        items: const [
+          BottomNavigationBarItem(icon: Icon(Icons.home_rounded), label: 'الرئيسية'),
+          BottomNavigationBarItem(icon: Icon(Icons.receipt_long_rounded), label: 'الفواتير'),
+          BottomNavigationBarItem(icon: Icon(Icons.add_circle_rounded, size: 40, color: Color(0xFF0B6FE0)), label: 'إضافة'),
+          BottomNavigationBarItem(icon: Icon(Icons.bar_chart_rounded), label: 'التقارير'),
+          BottomNavigationBarItem(icon: Icon(Icons.settings_rounded), label: 'الإعدادات'),
+        ],
+      ),
+    );
+  }
+
+  Widget _branchChip(String label, String? branch) {
+    final active = _selectedBranch == branch;
+    return Padding(padding: const EdgeInsets.only(left: 8), child: InkWell(onTap: () => setState(() => _selectedBranch = branch), child: Container(padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6), decoration: BoxDecoration(color: active ? Colors.white : Colors.white.withValues(alpha: 0.14), borderRadius: BorderRadius.circular(14)), child: Text(label, style: TextStyle(color: active ? const Color(0xFF0A2E5C) : Colors.white, fontWeight: FontWeight.bold, fontSize: 12)))));
+  }
+
+  Widget _tabChip(String label, String key) {
+    final active = _tab == key;
+    return InkWell(onTap: () => setState(() => _tab = key), child: Container(padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6), decoration: BoxDecoration(color: active ? const Color(0xFF0A2E5C) : Colors.white, borderRadius: BorderRadius.circular(20)), child: Text(label, style: TextStyle(color: active ? Colors.white : const Color(0xFF334155), fontWeight: FontWeight.bold, fontSize: 12))));
+  }
+
+  Widget _summaryCol(IconData icon, Color color, String title, String value, String sub) {
+    return Expanded(child: Column(children: [Icon(icon, color: color, size: 18), const SizedBox(height: 4), Text(title, style: const TextStyle(fontSize: 11, color: Color(0xFF64748B))), Text(value, style: const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w800)), Text(sub, style: const TextStyle(fontSize: 10, color: Color(0xFF94A3B8)))]));
+  }
+}
+
+class NewPurchasePage extends StatefulWidget {
+  const NewPurchasePage({super.key});
+
+  @override
+  State<NewPurchasePage> createState() => _NewPurchasePageState();
+}
+
+class _NewPurchasePageState extends State<NewPurchasePage> {
+  final _formKey = GlobalKey<FormState>();
+  final _idCtrl = TextEditingController();
+  final _supplierCtrl = TextEditingController();
+  final _branchCtrl = TextEditingController();
+  final _amountCtrl = TextEditingController();
+  final _paidCtrl = TextEditingController(text: '0');
+
+  @override
+  void initState() {
+    super.initState();
+    _idCtrl.text = 'P-${1001 + PurchaseStore.instance.purchases.length}';
+  }
+
+  @override
+  void dispose() {
+    _idCtrl.dispose();
+    _supplierCtrl.dispose();
+    _branchCtrl.dispose();
+    _amountCtrl.dispose();
+    _paidCtrl.dispose();
+    super.dispose();
+  }
+
+  Future<void> _save() async {
+    if (!_formKey.currentState!.validate()) return;
+    final amount = double.tryParse(_amountCtrl.text.trim()) ?? 0;
+    final paid = double.tryParse(_paidCtrl.text.trim()) ?? 0;
+    final now = DateTime.now();
+    final dateStr = '${now.year}-${now.month.toString().padLeft(2, '0')}-${now.day.toString().padLeft(2, '0')}';
+
+    await PurchaseStore.instance.addPurchase(
+      PurchaseItem(
+        id: _idCtrl.text.trim(),
+        supplier: _supplierCtrl.text.trim(),
+        branch: _branchCtrl.text.trim(),
+        date: dateStr,
+        amount: amount,
+        paidAmount: paid.clamp(0, amount),
+      ),
+    );
+    if (mounted) Navigator.pop(context);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(title: const Text('فاتورة شراء جديدة'), backgroundColor: const Color(0xFF0B3B6E), foregroundColor: Colors.white),
+      body: Form(
+        key: _formKey,
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.all(16),
+          child: Column(
+            children: [
+              TextFormField(controller: _idCtrl, decoration: const InputDecoration(labelText: 'رقم الفاتورة'), validator: (v) => (v == null || v.trim().isEmpty) ? 'مطلوب' : null),
+              TextFormField(controller: _supplierCtrl, decoration: const InputDecoration(labelText: 'اسم المورد'), validator: (v) => (v == null || v.trim().isEmpty) ? 'مطلوب' : null),
+              TextFormField(controller: _branchCtrl, decoration: const InputDecoration(labelText: 'الفرع')),
+              TextFormField(controller: _amountCtrl, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'الإجمالي (ر.ي)'), validator: (v) => (double.tryParse(v ?? '') ?? 0) <= 0 ? 'أدخل مبلغاً صحيحاً' : null),
+              TextFormField(controller: _paidCtrl, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'المدفوع (ر.ي)')),
+              const SizedBox(height: 18),
+              ElevatedButton(onPressed: _save, child: const Text('حفظ فاتورة الشراء')),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class PurchaseDetailsPage extends StatefulWidget {
+  final String purchaseId;
+  const PurchaseDetailsPage({super.key, required this.purchaseId});
+
+  @override
+  State<PurchaseDetailsPage> createState() => _PurchaseDetailsPageState();
+}
+
+class _PurchaseDetailsPageState extends State<PurchaseDetailsPage> {
+  final _payCtrl = TextEditingController();
+
+  @override
+  void dispose() {
+    _payCtrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final p = PurchaseStore.instance.purchases.firstWhere((e) => e.id == widget.purchaseId);
+    return Scaffold(
+      appBar: AppBar(title: Text('فاتورة ${p.id}'), backgroundColor: const Color(0xFF0B3B6E), foregroundColor: Colors.white),
       body: Padding(
         padding: const EdgeInsets.all(18),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            Container(
-              padding: const EdgeInsets.all(18),
-              decoration: BoxDecoration(
-                color: Colors.white,
-                borderRadius: BorderRadius.circular(18),
+            Text(p.supplier, style: const TextStyle(fontSize: 20, fontWeight: FontWeight.bold)),
+            Text('الإجمالي: ${p.formattedAmount}'),
+            Text('المدفوع: ${p.formattedPaid}'),
+            Text('المتبقي: ${p.formattedRemaining}'),
+            if (p.remainingAmount > 0) ...[
+              TextField(controller: _payCtrl, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'دفعة جديدة')),
+              ElevatedButton(
+                onPressed: () async {
+                  final v = double.tryParse(_payCtrl.text.trim()) ?? 0;
+                  if (v <= 0) return;
+                  await PurchaseStore.instance.addPayment(p.id, v);
+                  _payCtrl.clear();
+                  if (mounted) setState(() {});
+                },
+                child: const Text('تسجيل دفعة'),
               ),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(warehouse.name, style: const TextStyle(fontSize: 21, fontWeight: FontWeight.bold)),
-                  const SizedBox(height: 6),
-                  Text('الموقع: ${warehouse.location}', style: const TextStyle(color: Colors.grey)),
-                  const Divider(height: 24),
-                  Text('عدد الأصناف: ${warehouse.itemsCount}', style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
-                  const SizedBox(height: 8),
-                  Text('قيمة المخزون: ${warehouse.value.toStringAsFixed(0)} ر.ي', style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
-                  const SizedBox(height: 8),
-                  Text(
-                    'الحالة: ${warehouse.isAvailable ? 'متاح' : 'قيد الجرد'}',
-                    style: TextStyle(
-                      fontSize: 15,
-                      fontWeight: FontWeight.bold,
-                      color: warehouse.isAvailable ? const Color(0xFF16A34A) : const Color(0xFFF59E0B),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-            const SizedBox(height: 16),
-            ElevatedButton.icon(
-              onPressed: () => WarehouseStore.instance.toggleAvailability(warehouse.id),
-              icon: const Icon(Icons.sync_rounded),
-              label: Text(warehouse.isAvailable ? 'تحويل إلى قيد الجرد' : 'تحويل إلى متاح'),
-              style: ElevatedButton.styleFrom(
-                backgroundColor: const Color(0xFF0B6FE0),
-                foregroundColor: Colors.white,
-                padding: const EdgeInsets.symmetric(vertical: 14),
-              ),
+            ],
+            OutlinedButton(
+              onPressed: () async {
+                await PurchaseStore.instance.deletePurchase(p.id);
+                if (context.mounted) Navigator.pop(context);
+              },
+              child: const Text('حذف الفاتورة', style: TextStyle(color: Colors.red)),
             ),
           ],
         ),
@@ -1715,7 +2107,7 @@ class _WarehouseDetailsPageState extends State<WarehouseDetailsPage> {
 }
 
 // ============================================================================
-// بقية الصفحات
+// صفحة المبيعات (مرتبطة بـ SQLite)
 // ============================================================================
 class SalesPage extends StatefulWidget {
   const SalesPage({super.key});
@@ -1726,6 +2118,8 @@ class SalesPage extends StatefulWidget {
 
 class _SalesPageState extends State<SalesPage> {
   final TextEditingController _searchController = TextEditingController();
+  String _period = 'weekly';
+  final InvoicePaymentStatus? _statusFilter = null;
   int _navIndex = 0;
 
   @override
@@ -1752,204 +2146,80 @@ class _SalesPageState extends State<SalesPage> {
   @override
   Widget build(BuildContext context) {
     final store = InvoiceStore.instance;
-    final String q = _searchController.text.trim().toLowerCase();
-    final List<InvoiceItem> filtered = q.isEmpty
-        ? store.invoices
-        : store.invoices
-            .where((item) =>
-                item.customer.toLowerCase().contains(q) ||
-                item.meta.toLowerCase().contains(q))
-            .toList();
+    final filtered = store.search(_searchController.text).where((inv) {
+      if (_statusFilter != null && inv.status != _statusFilter) return false;
+      return true;
+    }).toList();
 
     return Scaffold(
-      backgroundColor: const Color(0xFFF4F6FA),
-      body: SafeArea(
-        child: SingleChildScrollView(
-          padding: const EdgeInsets.fromLTRB(16, 12, 16, 20),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Row(
+      backgroundColor: const Color(0xFFF1F4F8),
+      body: Column(
+        children: [
+          Container(
+            padding: const EdgeInsets.fromLTRB(16, 42, 16, 16),
+            decoration: const BoxDecoration(gradient: LinearGradient(colors: [Color(0xFF0A2E5C), Color(0xFF155E9C)], begin: Alignment.topRight, end: Alignment.bottomLeft)),
+            child: Row(
+              children: [
+                IconButton(onPressed: () => Navigator.pop(context), icon: const Icon(Icons.arrow_back_rounded, color: Colors.white)),
+                const Spacer(),
+                const Text('المبيعات', style: TextStyle(color: Colors.white, fontSize: 22, fontWeight: FontWeight.w800)),
+              ],
+            ),
+          ),
+          Expanded(
+            child: SingleChildScrollView(
+              padding: const EdgeInsets.all(12),
+              child: Column(
                 children: [
-                  IconButton(
-                    onPressed: () => Navigator.pop(context),
-                    icon: const Icon(Icons.arrow_forward_ios_rounded, size: 20),
-                    tooltip: 'رجوع',
-                  ),
-                  const SizedBox(width: 4),
-                  const Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
+                  Row(
                     children: [
-                      Text(
-                        'المبيعات',
-                        style: TextStyle(
-                          fontSize: 21,
-                          fontWeight: FontWeight.w800,
-                          color: Color(0xFF1E293B),
-                        ),
-                      ),
-                      Row(
-                        children: [
-                          Icon(Icons.location_on, size: 14, color: Color(0xFF64748B)),
-                          SizedBox(width: 2),
-                          Text(
-                            'عدن - اليمن',
-                            style: TextStyle(fontSize: 12, color: Color(0xFF64748B)),
-                          ),
-                        ],
-                      ),
+                      _kpiCard('إجمالي المبيعات', '${store.totalSales.toStringAsFixed(0)} ر.ي'),
+                      const SizedBox(width: 8),
+                      _kpiCard('نسبة التحصيل', '${store.profitMarginPercent.toStringAsFixed(1)}%'),
+                      const SizedBox(width: 8),
+                      _kpiCard('أفضل عميل', store.topCustomer),
+                      const SizedBox(width: 8),
+                      _kpiCard('الأكثر مبيعاً', store.topProduct),
                     ],
                   ),
-                  const Spacer(),
+                  const SizedBox(height: 12),
                   Container(
-                    width: 40,
-                    height: 40,
-                    decoration: BoxDecoration(
-                      color: Colors.white,
-                      borderRadius: BorderRadius.circular(12),
-                      border: Border.all(color: const Color(0xFFE2E8F0)),
-                    ),
-                    child: IconButton(
-                      onPressed: () => _open(const NotificationsPage()),
-                      icon: const Icon(Icons.notifications_none_rounded, size: 22),
-                    ),
-                  ),
-                  const SizedBox(width: 10),
-                  InkWell(
-                    borderRadius: BorderRadius.circular(22),
-                    onTap: () => _open(const ProfilePage()),
-                    child: const CircleAvatar(
-                      radius: 20,
-                      backgroundColor: Color(0xFFDBEAFE),
-                      child: Icon(Icons.person, color: Color(0xFF1D4ED8)),
-                    ),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 14),
-              Row(
-                children: [
-                  Container(
-                    width: 44,
-                    height: 46,
-                    decoration: BoxDecoration(
-                      color: Colors.white,
-                      borderRadius: BorderRadius.circular(14),
-                      border: Border.all(color: const Color(0xFFE2E8F0)),
-                    ),
-                    child: IconButton(
-                      onPressed: () => _open(const InvoicesPage()),
-                      icon: const Icon(Icons.tune_rounded, color: Color(0xFF334155)),
-                    ),
-                  ),
-                  const SizedBox(width: 10),
-                  Expanded(
-                    child: Container(
-                      height: 46,
-                      padding: const EdgeInsets.symmetric(horizontal: 12),
-                      decoration: BoxDecoration(
-                        color: Colors.white,
-                        borderRadius: BorderRadius.circular(14),
-                        border: Border.all(color: const Color(0xFFE2E8F0)),
-                      ),
-                      child: TextField(
-                        controller: _searchController,
-                        onChanged: (_) => setState(() {}),
-                        decoration: const InputDecoration(
-                          border: InputBorder.none,
-                          hintText: 'ابحث عن عميل - فاتورة',
-                          hintStyle: TextStyle(color: Color(0xFF94A3B8), fontSize: 13),
-                          prefixIcon: Icon(Icons.search, color: Color(0xFF94A3B8), size: 20),
-                        ),
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 14),
-              Container(
-                padding: const EdgeInsets.all(18),
-                decoration: BoxDecoration(
-                  gradient: const LinearGradient(
-                    colors: [Color(0xFF2563EB), Color(0xFF1D4ED8)],
-                    begin: Alignment.topRight,
-                    end: Alignment.bottomLeft,
-                  ),
-                  borderRadius: BorderRadius.circular(20),
-                  boxShadow: [
-                    BoxShadow(
-                      color: const Color(0xFF2563EB).withValues(alpha: 0.28),
-                      blurRadius: 16,
-                      offset: const Offset(0, 8),
-                    ),
-                  ],
-                ),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    const Row(
+                    padding: const EdgeInsets.all(12),
+                    decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(16)),
+                    child: Column(
                       children: [
-                        Icon(Icons.calendar_today_rounded, color: Colors.white70, size: 15),
-                        SizedBox(width: 6),
-                        Text(
-                          'إجمالي مبيعات اليوم',
-                          style: TextStyle(color: Colors.white70, fontSize: 13),
+                        Row(
+                          children: [
+                            ChoiceChip(label: const Text('أسبوعي'), selected: _period == 'weekly', onSelected: (_) => setState(() => _period = 'weekly')),
+                            const SizedBox(width: 6),
+                            ChoiceChip(label: const Text('شهري'), selected: _period == 'monthly', onSelected: (_) => setState(() => _period = 'monthly')),
+                            const SizedBox(width: 6),
+                            ChoiceChip(label: const Text('سنوي'), selected: _period == 'yearly', onSelected: (_) => setState(() => _period = 'yearly')),
+                          ],
                         ),
+                        const SizedBox(height: 10),
+                        const SizedBox(height: 100, width: double.infinity, child: CustomPaint(painter: _ChartPainter(isDarkBackground: false))),
                       ],
                     ),
-                    const SizedBox(height: 6),
-                    Text(
-                      '${store.totalSales.toStringAsFixed(0)} ريال يمني',
-                      style: const TextStyle(
-                        color: Colors.white,
-                        fontSize: 26,
-                        fontWeight: FontWeight.w800,
-                      ),
-                    ),
-                    const SizedBox(height: 14),
-                    const SizedBox(
-                      height: 64,
-                      width: double.infinity,
-                      child: CustomPaint(painter: _ChartPainter(isDarkBackground: true)),
-                    ),
-                  ],
-                ),
+                  ),
+                  const SizedBox(height: 10),
+                  TextField(
+                    controller: _searchController,
+                    onChanged: (_) => setState(() {}),
+                    decoration: InputDecoration(filled: true, fillColor: Colors.white, hintText: 'ابحث برقم فاتورة، عميل...', prefixIcon: const Icon(Icons.search), border: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: BorderSide.none)),
+                  ),
+                  const SizedBox(height: 10),
+                  if (filtered.isEmpty)
+                    const Padding(padding: EdgeInsets.all(24), child: Text('لا توجد فواتير مسجلة بعد', style: TextStyle(color: Colors.grey)))
+                  else
+                    ...filtered.map((inv) => Card(color: Colors.white, child: ListTile(onTap: () => _open(InvoiceDetailsPage(invoice: inv)), title: Text(inv.customer), subtitle: Text(inv.meta), trailing: Text(inv.formattedAmount)))),
+                  const SizedBox(height: 12),
+                  SizedBox(width: double.infinity, height: 50, child: ElevatedButton.icon(onPressed: () => _open(const NewInvoicePage()), icon: const Icon(Icons.add_circle_outline), label: const Text('إضافة عملية بيع'), style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF1D63B8), foregroundColor: Colors.white))),
+                ],
               ),
-              const SizedBox(height: 18),
-              Container(
-                decoration: BoxDecoration(
-                  color: Colors.white,
-                  borderRadius: BorderRadius.circular(18),
-                  border: Border.all(color: const Color(0xFFE2E8F0)),
-                ),
-                child: filtered.isEmpty
-                    ? const Padding(
-                        padding: EdgeInsets.all(24),
-                        child: Center(
-                          child: Text(
-                            'لا توجد فواتير حالياً، أضف فاتورة جديدة',
-                            style: TextStyle(color: Color(0xFF64748B)),
-                          ),
-                        ),
-                      )
-                    : Column(
-                        children: filtered.map((item) {
-                          return ListTile(
-                            onTap: () => _open(InvoiceDetailsPage(invoice: item)),
-                            leading: CircleAvatar(
-                              backgroundColor: const Color(0xFFEEF2FF),
-                              child: Text(item.initial, style: const TextStyle(color: Color(0xFF1D4ED8))),
-                            ),
-                            title: Text(item.customer),
-                            subtitle: Text(item.meta),
-                            trailing: Text(item.formattedAmount),
-                          );
-                        }).toList(),
-                      ),
-              ),
-            ],
+            ),
           ),
-        ),
+        ],
       ),
       bottomNavigationBar: BottomNavigationBar(
         currentIndex: _navIndex,
@@ -1961,35 +2231,250 @@ class _SalesPageState extends State<SalesPage> {
           if (i == 3) _open(const ReportsPage());
           if (i == 4) _open(const SettingsPage());
         },
-        backgroundColor: Colors.white,
-        selectedItemColor: const Color(0xFF2563EB),
-        unselectedItemColor: const Color(0xFF94A3B8),
-        type: BottomNavigationBarType.fixed,
         items: const [
           BottomNavigationBarItem(icon: Icon(Icons.home_rounded), label: 'الرئيسية'),
           BottomNavigationBarItem(icon: Icon(Icons.receipt_long_rounded), label: 'الفواتير'),
-          BottomNavigationBarItem(
-            icon: Icon(Icons.add_circle_rounded, size: 40, color: Color(0xFF16A34A)),
-            label: 'إضافة',
-          ),
+          BottomNavigationBarItem(icon: Icon(Icons.add_circle_rounded), label: 'إضافة'),
           BottomNavigationBarItem(icon: Icon(Icons.bar_chart_rounded), label: 'التقارير'),
           BottomNavigationBarItem(icon: Icon(Icons.settings_rounded), label: 'الإعدادات'),
         ],
       ),
     );
   }
+
+  Widget _kpiCard(String title, String value) {
+    return Expanded(child: Container(padding: const EdgeInsets.all(8), decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(12)), child: Column(children: [Text(title, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 10, color: Colors.grey)), Text(value, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.bold))])));
+  }
 }
 
+// ============================================================================
+// صفحة المخازن (مرتبطة بـ SQLite)
+// ============================================================================
+class WarehousesPage extends StatefulWidget {
+  const WarehousesPage({super.key});
+
+  @override
+  State<WarehousesPage> createState() => _WarehousesPageState();
+}
+
+class _WarehousesPageState extends State<WarehousesPage> {
+  final TextEditingController _searchController = TextEditingController();
+  int _navIndex = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    WarehouseStore.instance.addListener(_onStoreChanged);
+  }
+
+  @override
+  void dispose() {
+    WarehouseStore.instance.removeListener(_onStoreChanged);
+    _searchController.dispose();
+    super.dispose();
+  }
+
+  void _onStoreChanged() {
+    if (mounted) setState(() {});
+  }
+
+  void _openAddWarehouseDialog() {
+    final nameCtrl = TextEditingController();
+    final locCtrl = TextEditingController();
+    final itemsCtrl = TextEditingController(text: '0');
+    final valCtrl = TextEditingController(text: '0');
+
+    showDialog(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('إضافة مخزن جديد'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            TextField(controller: nameCtrl, decoration: const InputDecoration(labelText: 'اسم المخزن')),
+            TextField(controller: locCtrl, decoration: const InputDecoration(labelText: 'الموقع')),
+            TextField(controller: itemsCtrl, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'عدد الأصناف')),
+            TextField(controller: valCtrl, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'قيمة المخزون (ر.ي)')),
+          ],
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('إلغاء')),
+          ElevatedButton(
+            onPressed: () async {
+              final name = nameCtrl.text.trim();
+              if (name.isEmpty) return;
+              final store = WarehouseStore.instance;
+              await store.addWarehouse(
+                WarehouseItem(
+                  id: 'WH-${DateTime.now().microsecondsSinceEpoch}',
+                  name: name,
+                  location: locCtrl.text.trim(),
+                  itemsCount: int.tryParse(itemsCtrl.text.trim()) ?? 0,
+                  value: double.tryParse(valCtrl.text.trim()) ?? 0,
+                ),
+              );
+              if (ctx.mounted) Navigator.pop(ctx);
+            },
+            child: const Text('حفظ'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  void _openMovementDialog(String type) {
+    final store = WarehouseStore.instance;
+    if (store.warehouses.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('أضف مخزناً أولاً')));
+      return;
+    }
+    String selectedId = store.warehouses.first.id;
+    final qtyCtrl = TextEditingController(text: '0');
+    final valCtrl = TextEditingController(text: '0');
+
+    showDialog(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setDialogState) => AlertDialog(
+          title: Text(type),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              DropdownButtonFormField<String>(
+                value: selectedId,
+                items: store.warehouses.map((w) => DropdownMenuItem(value: w.id, child: Text(w.name))).toList(),
+                onChanged: (v) => setDialogState(() => selectedId = v ?? selectedId),
+              ),
+              TextField(controller: qtyCtrl, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'الكمية')),
+              TextField(controller: valCtrl, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'القيمة')),
+            ],
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('إلغاء')),
+            ElevatedButton(
+              onPressed: () async {
+                await store.applyMovement(
+                  warehouseId: selectedId,
+                  type: type,
+                  qtyDelta: int.tryParse(qtyCtrl.text.trim()) ?? 0,
+                  valueDelta: double.tryParse(valCtrl.text.trim()) ?? 0,
+                );
+                if (ctx.mounted) Navigator.pop(ctx);
+              },
+              child: const Text('تأكيد'),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final store = WarehouseStore.instance;
+    final q = _searchController.text.trim().toLowerCase();
+    final filtered = store.warehouses.where((w) => q.isEmpty || w.name.toLowerCase().contains(q)).toList();
+
+    return Scaffold(
+      appBar: AppBar(title: const Text('المخازن'), backgroundColor: const Color(0xFF0B3B6E), foregroundColor: Colors.white),
+      body: SingleChildScrollView(
+        padding: const EdgeInsets.all(14),
+        child: Column(
+          children: [
+            TextField(controller: _searchController, onChanged: (_) => setState(() {}), decoration: const InputDecoration(filled: true, fillColor: Colors.white, hintText: 'ابحث عن مخزن...', prefixIcon: Icon(Icons.search))),
+            const SizedBox(height: 12),
+            GridView.count(
+              crossAxisCount: 3,
+              shrinkWrap: true,
+              physics: const NeverScrollableScrollPhysics(),
+              crossAxisSpacing: 8,
+              mainAxisSpacing: 8,
+              children: [
+                _opBtn('صرف مخزني', Icons.outbox_rounded, () => _openMovementDialog('صرف مخزني')),
+                _opBtn('توريد مخزني', Icons.move_to_inbox_rounded, () => _openMovementDialog('توريد مخزني')),
+                _opBtn('تحويل مخزني', Icons.swap_horiz_rounded, () => _openMovementDialog('تحويل مخزني')),
+                _opBtn('تسوية مخزنية', Icons.balance_rounded, () => _openMovementDialog('تسوية مخزنية')),
+                _opBtn('إضافة مخزن', Icons.add_business_rounded, _openAddWarehouseDialog),
+                _opBtn('جرد مخزني', Icons.fact_check_rounded, () => _openMovementDialog('جرد مخزني')),
+              ],
+            ),
+            const SizedBox(height: 12),
+            if (filtered.isEmpty)
+              const Padding(padding: EdgeInsets.all(24), child: Text('لا توجد مخازن مضافة بعد', style: TextStyle(color: Colors.grey)))
+            else
+              ...filtered.map((w) => Card(color: Colors.white, child: ListTile(onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => WarehouseDetailsPage(warehouseId: w.id))), title: Text(w.name, style: const TextStyle(fontWeight: FontWeight.bold)), subtitle: Text('${w.location} • ${w.itemsCount} صنف'), trailing: Text('${w.value.toStringAsFixed(0)} ر.ي')))),
+          ],
+        ),
+      ),
+      bottomNavigationBar: BottomNavigationBar(
+        currentIndex: _navIndex,
+        onTap: (i) {
+          setState(() => _navIndex = i);
+          if (i == 0) Navigator.pop(context);
+          if (i == 2) _openAddWarehouseDialog();
+        },
+        items: const [
+          BottomNavigationBarItem(icon: Icon(Icons.warehouse_rounded), label: 'المخازن'),
+          BottomNavigationBarItem(icon: Icon(Icons.bar_chart_rounded), label: 'التقارير'),
+          BottomNavigationBarItem(icon: Icon(Icons.add_circle_rounded), label: 'إضافة'),
+        ],
+      ),
+    );
+  }
+
+  Widget _opBtn(String title, IconData icon, VoidCallback onTap) {
+    return InkWell(onTap: onTap, child: Container(decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(14)), child: Column(mainAxisAlignment: MainAxisAlignment.center, children: [Icon(icon, color: const Color(0xFF0B3B6E)), const SizedBox(height: 6), Text(title, textAlign: TextAlign.center, style: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold))])));
+  }
+}
+
+class WarehouseDetailsPage extends StatefulWidget {
+  final String warehouseId;
+  const WarehouseDetailsPage({super.key, required this.warehouseId});
+
+  @override
+  State<WarehouseDetailsPage> createState() => _WarehouseDetailsPageState();
+}
+
+class _WarehouseDetailsPageState extends State<WarehouseDetailsPage> {
+  @override
+  Widget build(BuildContext context) {
+    final w = WarehouseStore.instance.warehouses.firstWhere((e) => e.id == widget.warehouseId);
+    return Scaffold(
+      appBar: AppBar(title: Text(w.name), backgroundColor: const Color(0xFF0B3B6E), foregroundColor: Colors.white),
+      body: Padding(
+        padding: const EdgeInsets.all(18),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Text('الموقع: ${w.location}'),
+            Text('عدد الأصناف: ${w.itemsCount}'),
+            Text('قيمة المخزون: ${w.value.toStringAsFixed(0)} ر.ي'),
+            const SizedBox(height: 14),
+            ElevatedButton(
+              onPressed: () async {
+                await WarehouseStore.instance.toggleAvailability(w.id);
+                if (mounted) setState(() {});
+              },
+              child: Text(w.isAvailable ? 'تحويل إلى قيد الجرد' : 'تحويل إلى متاح'),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+// ============================================================================
+// الرسم البياني وشاشات الفواتير والصفحات الفرعية
+// ============================================================================
 class _ChartPainter extends CustomPainter {
   final bool isDarkBackground;
   const _ChartPainter({this.isDarkBackground = false});
 
   @override
   void paint(Canvas canvas, Size size) {
-    final lineColor = isDarkBackground ? Colors.white : const Color(0xFF0B6FE0);
-    final fillColor = isDarkBackground
-        ? Colors.white.withValues(alpha: 0.18)
-        : const Color(0xFF0B6FE0).withValues(alpha: 0.12);
+    final lineColor = isDarkBackground ? Colors.white : const Color(0xFF1D63B8);
+    final fillColor = isDarkBackground ? Colors.white.withValues(alpha: 0.18) : const Color(0xFF1D63B8).withValues(alpha: 0.12);
 
     final points = [
       Offset(0, size.height * 0.72),
@@ -2005,30 +2490,18 @@ class _ChartPainter extends CustomPainter {
     for (int i = 1; i < points.length; i++) {
       final p0 = points[i - 1];
       final p1 = points[i];
-      final controlX = (p0.dx + p1.dx) / 2;
-      path.cubicTo(controlX, p0.dy, controlX, p1.dy, p1.dx, p1.dy);
+      final cx = (p0.dx + p1.dx) / 2;
+      path.cubicTo(cx, p0.dy, cx, p1.dy, p1.dx, p1.dy);
     }
 
-    final fillPath = Path.from(path)
-      ..lineTo(size.width, size.height)
-      ..lineTo(0, size.height)
-      ..close();
-
+    final fillPath = Path.from(path)..lineTo(size.width, size.height)..lineTo(0, size.height)..close();
     canvas.drawPath(fillPath, Paint()..color = fillColor);
-    canvas.drawPath(
-      path,
-      Paint()
-        ..color = lineColor
-        ..strokeWidth = 3
-        ..style = PaintingStyle.stroke
-        ..strokeCap = StrokeCap.round,
-    );
+    canvas.drawPath(path, Paint()..color = lineColor..strokeWidth = 3..style = PaintingStyle.stroke..strokeCap = StrokeCap.round);
     canvas.drawCircle(points.last, 4.5, Paint()..color = lineColor);
   }
 
   @override
-  bool shouldRepaint(covariant _ChartPainter oldDelegate) =>
-      oldDelegate.isDarkBackground != isDarkBackground;
+  bool shouldRepaint(covariant _ChartPainter oldDelegate) => oldDelegate.isDarkBackground != isDarkBackground;
 }
 
 class NewInvoicePage extends StatefulWidget {
@@ -2041,37 +2514,34 @@ class NewInvoicePage extends StatefulWidget {
 class _NewInvoicePageState extends State<NewInvoicePage> {
   final _formKey = GlobalKey<FormState>();
   final _customerController = TextEditingController();
+  final _repController = TextEditingController();
+  final _branchController = TextEditingController();
   final _idController = TextEditingController();
-  final _discountController = TextEditingController(text: '0');
-  final _notesController = TextEditingController();
   final _itemNameController = TextEditingController();
   final _itemQtyController = TextEditingController(text: '1');
   final _itemPriceController = TextEditingController();
   final List<InvoiceLineItem> _lineItems = [];
-  bool _isPaid = true;
+  InvoicePaymentStatus _status = InvoicePaymentStatus.paid;
 
   @override
   void initState() {
     super.initState();
-    final nextNum = 1001 + InvoiceStore.instance.invoices.length;
-    _idController.text = 'INV-$nextNum';
+    _idController.text = 'S-${1001 + InvoiceStore.instance.invoices.length}';
   }
 
   @override
   void dispose() {
     _customerController.dispose();
+    _repController.dispose();
+    _branchController.dispose();
     _idController.dispose();
-    _discountController.dispose();
-    _notesController.dispose();
     _itemNameController.dispose();
     _itemQtyController.dispose();
     _itemPriceController.dispose();
     super.dispose();
   }
 
-  double get _subTotal => _lineItems.fold(0, (sum, item) => sum + item.total);
-  double get _discount => double.tryParse(_discountController.text.trim()) ?? 0;
-  double get _grandTotal => (_subTotal - _discount) < 0 ? 0 : (_subTotal - _discount);
+  double get _grandTotal => _lineItems.fold(0, (sum, item) => sum + item.total);
 
   void _addLineItem() {
     final name = _itemNameController.text.trim();
@@ -2086,66 +2556,63 @@ class _NewInvoicePageState extends State<NewInvoicePage> {
     });
   }
 
-  void _saveInvoice() {
+  Future<void> _saveInvoice() async {
     if (!_formKey.currentState!.validate() || _lineItems.isEmpty) return;
     final now = DateTime.now();
-    final dateStr =
-        '${now.year}-${now.month.toString().padLeft(2, '0')}-${now.day.toString().padLeft(2, '0')}';
+    final dateStr = '${now.year}-${now.month.toString().padLeft(2, '0')}-${now.day.toString().padLeft(2, '0')}';
+    final paidAmount = _status == InvoicePaymentStatus.paid ? _grandTotal : (_status == InvoicePaymentStatus.partial ? _grandTotal * 0.5 : 0.0);
 
-    InvoiceStore.instance.addInvoice(
+    await InvoiceStore.instance.addInvoice(
       InvoiceItem(
         id: _idController.text.trim(),
         customer: _customerController.text.trim(),
+        salesRep: _repController.text.trim(),
+        branch: _branchController.text.trim(),
         date: dateStr,
         amount: _grandTotal,
-        discount: _discount,
-        notes: _notesController.text.trim(),
+        paidAmount: paidAmount,
         items: List<InvoiceLineItem>.from(_lineItems),
-        isPaid: _isPaid,
+        status: _status,
       ),
     );
-    Navigator.pop(context);
+    if (mounted) Navigator.pop(context);
   }
 
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(
-        title: const Text('فاتورة جديدة'),
-        backgroundColor: const Color(0xFF0B3B6E),
-        foregroundColor: Colors.white,
-      ),
+      appBar: AppBar(title: const Text('فاتورة جديدة'), backgroundColor: const Color(0xFF0B3B6E), foregroundColor: Colors.white),
       body: Form(
         key: _formKey,
         child: SingleChildScrollView(
           padding: const EdgeInsets.all(16),
           child: Column(
             children: [
-              TextFormField(
-                controller: _idController,
-                decoration: const InputDecoration(labelText: 'رقم الفاتورة'),
-                validator: (v) => (v == null || v.trim().isEmpty) ? 'أدخل رقم الفاتورة' : null,
-              ),
-              TextFormField(
-                controller: _customerController,
-                decoration: const InputDecoration(labelText: 'اسم العميل'),
-                validator: (v) => (v == null || v.trim().isEmpty) ? 'أدخل اسم العميل' : null,
-              ),
+              TextFormField(controller: _idController, decoration: const InputDecoration(labelText: 'رقم الفاتورة'), validator: (v) => (v == null || v.trim().isEmpty) ? 'مطلوب' : null),
+              TextFormField(controller: _customerController, decoration: const InputDecoration(labelText: 'اسم العميل'), validator: (v) => (v == null || v.trim().isEmpty) ? 'مطلوب' : null),
+              TextFormField(controller: _repController, decoration: const InputDecoration(labelText: 'المندوب')),
+              TextFormField(controller: _branchController, decoration: const InputDecoration(labelText: 'الفرع')),
               TextField(controller: _itemNameController, decoration: const InputDecoration(labelText: 'اسم الصنف')),
               Row(
                 children: [
-                  Expanded(child: TextField(controller: _itemQtyController, decoration: const InputDecoration(labelText: 'الكمية'))),
+                  Expanded(child: TextField(controller: _itemQtyController, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'الكمية'))),
                   const SizedBox(width: 8),
-                  Expanded(child: TextField(controller: _itemPriceController, decoration: const InputDecoration(labelText: 'السعر'))),
+                  Expanded(child: TextField(controller: _itemPriceController, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'السعر'))),
                 ],
               ),
               ElevatedButton(onPressed: _addLineItem, child: const Text('إضافة الصنف')),
-              ..._lineItems.map((e) => ListTile(title: Text(e.name), trailing: Text('${e.total} ر.ي'))),
-              SwitchListTile(
-                title: const Text('مدفوعة'),
-                value: _isPaid,
-                onChanged: (v) => setState(() => _isPaid = v),
+              ..._lineItems.map((e) => ListTile(title: Text(e.name), trailing: Text('${e.total.toStringAsFixed(0)} ر.ي'))),
+              DropdownButtonFormField<InvoicePaymentStatus>(
+                value: _status,
+                decoration: const InputDecoration(labelText: 'حالة الدفع'),
+                items: const [
+                  DropdownMenuItem(value: InvoicePaymentStatus.paid, child: Text('مدفوعة')),
+                  DropdownMenuItem(value: InvoicePaymentStatus.partial, child: Text('جزئية')),
+                  DropdownMenuItem(value: InvoicePaymentStatus.overdue, child: Text('متأخرة')),
+                ],
+                onChanged: (v) => setState(() => _status = v ?? InvoicePaymentStatus.paid),
               ),
+              const SizedBox(height: 16),
               ElevatedButton(onPressed: _saveInvoice, child: const Text('حفظ الفاتورة')),
             ],
           ),
@@ -2153,18 +2620,6 @@ class _NewInvoicePageState extends State<NewInvoicePage> {
       ),
     );
   }
-}
-
-class PurchasesPage extends StatelessWidget {
-  const PurchasesPage({super.key});
-  @override
-  Widget build(BuildContext context) => Scaffold(appBar: AppBar(title: const Text('المشتريات')), body: const Center(child: Text('المشتريات')));
-}
-
-class CashboxPage extends StatelessWidget {
-  const CashboxPage({super.key});
-  @override
-  Widget build(BuildContext context) => Scaffold(appBar: AppBar(title: const Text('الصندوق')), body: const Center(child: Text('الصندوق')));
 }
 
 class AccountsPage extends StatelessWidget {
@@ -2189,7 +2644,15 @@ class SearchResultsPage extends StatelessWidget {
   final String query;
   const SearchResultsPage({super.key, required this.query});
   @override
-  Widget build(BuildContext context) => Scaffold(appBar: AppBar(title: Text('نتائج البحث: $query')), body: Center(child: Text('لا توجد نتائج مطابقة لـ "$query"')));
+  Widget build(BuildContext context) {
+    final results = InvoiceStore.instance.search(query);
+    return Scaffold(
+      appBar: AppBar(title: Text('نتائج البحث: $query')),
+      body: results.isEmpty
+          ? Center(child: Text('لا توجد نتائج مطابقة لـ "$query"'))
+          : ListView.builder(itemCount: results.length, itemBuilder: (_, i) => ListTile(title: Text(results[i].customer), subtitle: Text(results[i].meta), trailing: Text(results[i].formattedAmount))),
+    );
+  }
 }
 
 class DailyJournalPage extends StatelessWidget {
@@ -2226,6 +2689,7 @@ class InvoicesPage extends StatelessWidget {
       body: ListView.builder(
         itemCount: invoices.length,
         itemBuilder: (_, i) => ListTile(
+          onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => InvoiceDetailsPage(invoice: invoices[i]))),
           title: Text(invoices[i].customer),
           subtitle: Text(invoices[i].meta),
           trailing: Text(invoices[i].formattedAmount),
@@ -2259,104 +2723,48 @@ class _InvoiceDetailsPageState extends State<InvoiceDetailsPage> {
   @override
   Widget build(BuildContext context) {
     final inv = widget.invoice;
-    final statusColor = inv.isPaid ? const Color(0xFF16A34A) : const Color(0xFFF59E0B);
-
+    final color = _statusColor(inv.status);
     return Scaffold(
-      appBar: AppBar(
-        title: Text(inv.id),
-        backgroundColor: const Color(0xFF0B3B6E),
-        foregroundColor: Colors.white,
-      ),
-      body: SingleChildScrollView(
+      appBar: AppBar(title: Text(inv.id), backgroundColor: const Color(0xFF0B3B6E), foregroundColor: Colors.white),
+      body: Padding(
         padding: const EdgeInsets.all(20),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            Container(
-              padding: const EdgeInsets.all(18),
-              decoration: BoxDecoration(
-                color: Colors.white,
-                borderRadius: BorderRadius.circular(16),
-              ),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(inv.customer, style: const TextStyle(fontSize: 22, fontWeight: FontWeight.bold)),
-                  const SizedBox(height: 8),
-                  Text(inv.meta, style: const TextStyle(fontSize: 15, color: Colors.grey)),
-                  const SizedBox(height: 16),
-                  Text('المبلغ النهائي: ${inv.formattedAmount}', style: const TextStyle(fontSize: 20, fontWeight: FontWeight.bold)),
-                  if (inv.discount > 0) ...[
-                    const SizedBox(height: 6),
-                    Text('الخصم: ${inv.discount.toStringAsFixed(0)} ر.ي', style: const TextStyle(color: Colors.grey)),
-                  ],
-                  const SizedBox(height: 10),
-                  Row(
-                    children: [
-                      const Text('الحالة: ', style: TextStyle(fontSize: 16)),
-                      Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                        decoration: BoxDecoration(
-                          color: statusColor.withValues(alpha: 0.14),
-                          borderRadius: BorderRadius.circular(12),
-                        ),
-                        child: Text(
-                          inv.isPaid ? 'مدفوعة' : 'معلقة',
-                          style: TextStyle(color: statusColor, fontWeight: FontWeight.bold),
-                        ),
-                      ),
-                    ],
-                  ),
-                  if (inv.notes.isNotEmpty) ...[
-                    const Divider(height: 24),
-                    Text('ملاحظات: ${inv.notes}', style: const TextStyle(fontSize: 14)),
-                  ],
-                  if (inv.items.isNotEmpty) ...[
-                    const Divider(height: 24),
-                    const Text('الأصناف:', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 15)),
+            Card(
+              color: Colors.white,
+              child: Padding(
+                padding: const EdgeInsets.all(16),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(inv.customer, style: const TextStyle(fontSize: 20, fontWeight: FontWeight.bold)),
+                    Text(inv.meta, style: const TextStyle(color: Colors.grey)),
+                    const SizedBox(height: 12),
+                    Text('المبلغ: ${inv.formattedAmount}', style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
                     const SizedBox(height: 8),
-                    ...inv.items.map(
-                      (item) => Padding(
-                        padding: const EdgeInsets.symmetric(vertical: 4),
-                        child: Row(
-                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                          children: [
-                            Text('${item.name} (${item.quantity} × ${item.price.toStringAsFixed(0)})'),
-                            Text('${item.total.toStringAsFixed(0)} ر.ي', style: const TextStyle(fontWeight: FontWeight.bold)),
-                          ],
-                        ),
-                      ),
-                    ),
+                    Text('الحالة: ${_statusText(inv.status)}', style: TextStyle(color: color, fontWeight: FontWeight.bold)),
                   ],
-                ],
+                ),
               ),
             ),
-            const SizedBox(height: 18),
+            const SizedBox(height: 14),
             ElevatedButton.icon(
-              onPressed: () {
-                InvoiceStore.instance.togglePaidStatus(inv.id);
-                setState(() {});
+              onPressed: () async {
+                await InvoiceStore.instance.togglePaidStatus(inv.id);
+                if (mounted) setState(() {});
               },
               icon: const Icon(Icons.sync_rounded),
-              label: Text(inv.isPaid ? 'تغيير إلى معلقة' : 'تغيير إلى مدفوعة'),
-              style: ElevatedButton.styleFrom(
-                backgroundColor: const Color(0xFF0B6FE0),
-                foregroundColor: Colors.white,
-                padding: const EdgeInsets.symmetric(vertical: 12),
-              ),
+              label: const Text('تغيير حالة الدفع'),
             ),
-            const SizedBox(height: 10),
+            const SizedBox(height: 8),
             OutlinedButton.icon(
-              onPressed: () {
-                InvoiceStore.instance.deleteInvoice(inv.id);
-                Navigator.pop(context);
+              onPressed: () async {
+                await InvoiceStore.instance.deleteInvoice(inv.id);
+                if (context.mounted) Navigator.pop(context);
               },
               icon: const Icon(Icons.delete_outline_rounded, color: Colors.red),
               label: const Text('حذف الفاتورة', style: TextStyle(color: Colors.red)),
-              style: OutlinedButton.styleFrom(
-                side: const BorderSide(color: Colors.red),
-                padding: const EdgeInsets.symmetric(vertical: 12),
-              ),
             ),
           ],
         ),
